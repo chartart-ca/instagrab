@@ -431,24 +431,6 @@
             </div>
         </div>
 
-        <div class="features">
-            <div class="feature">
-                <div class="feature-icon">⚡</div>
-                <div class="feature-title">Fast Processing</div>
-                <div class="feature-desc">Downloads and converts in seconds</div>
-            </div>
-            <div class="feature">
-                <div class="feature-icon">📦</div>
-                <div class="feature-title">Mixed Content</div>
-                <div class="feature-desc">Handles images + videos in one post</div>
-            </div>
-            <div class="feature">
-                <div class="feature-icon">💬</div>
-                <div class="feature-title">Share Anywhere</div>
-                <div class="feature-desc">PDF ready for WhatsApp, email, etc.</div>
-            </div>
-        </div>
-
         <footer class="footer">
             <p>For personal use only. Respect content creators' rights.</p>
         </footer>
@@ -767,15 +749,26 @@
 
     // Fetch an image via our proxy and return as a data URL
     async function fetchImageAsDataURL(imageUrl) {
-        const resp = await fetch('/proxy?url=' + encodeURIComponent(imageUrl));
-        if (!resp.ok) throw new Error('Failed to download image');
-        const blob = await resp.blob();
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-        });
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000); // 20s timeout per image
+        try {
+            const resp = await fetch('/proxy?url=' + encodeURIComponent(imageUrl), {
+                signal: controller.signal
+            });
+            clearTimeout(timeout);
+            if (!resp.ok) throw new Error('Failed to download image');
+            const blob = await resp.blob();
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+        } catch (e) {
+            clearTimeout(timeout);
+            console.warn('Image fetch failed:', e.message);
+            return null; // Skip failed images
+        }
     }
 
     // Build PDF from image data URLs using jsPDF
@@ -787,23 +780,33 @@
         const usableW = pageW - margin * 2;
         const usableH = pageH - margin * 2;
 
+        let pagesAdded = 0;
         for (let i = 0; i < imageDataURLs.length; i++) {
-            if (i > 0) pdf.addPage();
+            try {
+                if (pagesAdded > 0) pdf.addPage();
 
-            // Load image to get dimensions
-            const img = new Image();
-            img.src = imageDataURLs[i];
-            await new Promise(r => { img.onload = r; });
+                const img = new Image();
+                img.src = imageDataURLs[i];
+                await new Promise((resolve, reject) => {
+                    img.onload = resolve;
+                    img.onerror = reject;
+                    setTimeout(reject, 5000); // 5s timeout for image decode
+                });
 
-            const ratio = img.width / img.height;
-            let w = usableW, h = usableW / ratio;
-            if (h > usableH) { h = usableH; w = usableH * ratio; }
+                const ratio = img.width / img.height;
+                let w = usableW, h = usableW / ratio;
+                if (h > usableH) { h = usableH; w = usableH * ratio; }
 
-            const x = margin + (usableW - w) / 2;
-            const y = margin + (usableH - h) / 2;
-            pdf.addImage(imageDataURLs[i], 'JPEG', x, y, w, h);
+                const x = margin + (usableW - w) / 2;
+                const y = margin + (usableH - h) / 2;
+                pdf.addImage(imageDataURLs[i], 'JPEG', x, y, w, h);
+                pagesAdded++;
+            } catch (e) {
+                console.warn(`Skipping image ${i}:`, e);
+            }
         }
 
+        if (pagesAdded === 0) throw new Error('Could not process any images');
         return pdf.output('blob');
     }
 
@@ -838,14 +841,14 @@
                 showProgress(progress, true, 30);
             }
 
-            const imageDataURLs = await Promise.all(
+            const imageDataURLs = (await Promise.all(
                 data.images.map(imgUrl => fetchImageAsDataURL(imgUrl))
-            );
+            )).filter(Boolean); // Remove any nulls from failed downloads
             showProgress(progress, true, 70);
 
             // Step 3: Build PDF in browser
             if (imageDataURLs.length > 0) {
-                setStatus(status, 'loading', 'Creating PDF...', '📄');
+                setStatus(status, 'loading', `Creating PDF from ${imageDataURLs.length} image(s)...`, '📄');
                 showProgress(progress, true, 85);
                 const pdfBlob = await buildPDF(imageDataURLs);
                 downloadBlob(pdfBlob, `instagram_${data.shortcode}.pdf`);
