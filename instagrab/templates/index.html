@@ -3,7 +3,82 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>InstaGrab — Download & Convert</title>
+    <title>InstaGrab — Free Instagram Post to PDF Converter & Reel Downloader</title>
+    <meta name="description" content="Convert Instagram carousel posts to PDF and download reels as MP4 for free. No login required. Save Instagram photos and videos instantly — share on WhatsApp, email, and more.">
+    <meta name="keywords" content="instagram downloader, instagram to pdf, download instagram reel, instagram carousel download, save instagram post, instagram video download, free instagram downloader">
+    <meta name="author" content="InstaGrab">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://instagrabai.vercel.app/">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://instagrabai.vercel.app/">
+    <meta property="og:title" content="InstaGrab — Free Instagram to PDF & Reel Downloader">
+    <meta property="og:description" content="Convert Instagram posts to PDF and download reels as MP4. No login needed. Fast, free, and works with carousels.">
+    <meta property="og:site_name" content="InstaGrab">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="InstaGrab — Free Instagram to PDF & Reel Downloader">
+    <meta name="twitter:description" content="Convert Instagram posts to PDF and download reels as MP4. No login needed.">
+
+    <!-- Structured Data -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "InstaGrab",
+        "url": "https://instagrabai.vercel.app/",
+        "description": "Free online tool to convert Instagram carousel posts to PDF and download reels as MP4 videos. No login required.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Any",
+        "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+        },
+        "featureList": [
+            "Convert Instagram posts to PDF",
+            "Download Instagram reels as MP4",
+            "Support for carousel posts with multiple images",
+            "No login or account required",
+            "Free to use"
+        ]
+    }
+    </script>
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": "How do I convert an Instagram post to PDF?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Paste the Instagram post URL into InstaGrab and click Generate PDF. The tool extracts all images from the post (including carousels) and creates a downloadable PDF file."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "Can I download Instagram reels?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Yes. Paste the reel URL into the Reel Download tab and click Download Reel. The video will be saved as an MP4 file."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "Do I need to log in to Instagram?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "No. InstaGrab works with public posts and reels without requiring any login or Instagram account."
+                }
+            }
+        ]
+    }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
@@ -339,6 +414,44 @@
         .footer { margin-top: 3rem; text-align: center; animation: fadeInUp 0.8s ease 0.8s both; }
         .footer p { color: rgba(255,255,255,0.18); font-size: 0.8rem; }
 
+        /* SEO content — visible to crawlers, subtle for users */
+        .seo-content {
+            max-width: 600px;
+            width: 100%;
+            margin-top: 3rem;
+            padding: 2rem;
+            color: rgba(255,255,255,0.2);
+            font-size: 0.8rem;
+            line-height: 1.7;
+        }
+
+        .seo-content h1 {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: rgba(255,255,255,0.25);
+            margin-bottom: 0.75rem;
+        }
+
+        .seo-content h2 {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: rgba(255,255,255,0.22);
+            margin-top: 1.25rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .seo-content h3 {
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: rgba(255,255,255,0.22);
+            margin-top: 1rem;
+            margin-bottom: 0.3rem;
+        }
+
+        .seo-content p {
+            margin-bottom: 0.5rem;
+        }
+
         @media (max-width: 600px) {
             .logo-text { font-size: 1.8rem; }
             .card { padding: 1.75rem; }
@@ -508,6 +621,28 @@
         <footer class="footer">
             <p>For personal use only. Respect content creators' rights.</p>
         </footer>
+
+        <!-- SEO content — visible to crawlers, styled subtly -->
+        <section class="seo-content" aria-label="About InstaGrab">
+            <h1>Instagram Post to PDF Converter & Reel Downloader</h1>
+            <p>InstaGrab is a free online tool that lets you convert Instagram carousel posts into shareable PDF files and download Instagram reels as MP4 videos. No login or Instagram account required — just paste the link and download.</p>
+
+            <h2>How It Works</h2>
+            <p>Paste any public Instagram post or reel URL. For posts, InstaGrab extracts all images (including multi-image carousels) and compiles them into a single PDF — ready to share on WhatsApp, email, or print. For reels, it downloads the video directly as an MP4 file.</p>
+
+            <h2>Frequently Asked Questions</h2>
+            <h3>How do I convert an Instagram post to PDF?</h3>
+            <p>Paste the Instagram post URL into the Post to PDF tab and click Generate PDF. All images from the post will be compiled into a downloadable PDF.</p>
+
+            <h3>Can I download Instagram reels?</h3>
+            <p>Yes. Switch to the Reel Download tab, paste the reel URL, and click Download Reel to save it as an MP4 video.</p>
+
+            <h3>Do I need an Instagram account?</h3>
+            <p>No. InstaGrab works with any public Instagram post or reel without requiring login.</p>
+
+            <h3>Is InstaGrab free?</h3>
+            <p>Yes, completely free with no limits for personal use.</p>
+        </section>
     </div>
 
     <script>
