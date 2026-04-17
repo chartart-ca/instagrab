@@ -43,74 +43,51 @@ def scrape_embed_page(shortcode: str) -> dict:
     images = []
     videos = []
 
-    # Method 1: Extract from window.__additionalDataLoaded or embedded JSON
-    # Look for the media data in script tags
-    json_patterns = [
-        r'"display_url"\s*:\s*"(https?://[^"]+)"',
-        r'"display_resources"\s*:\s*\[(.*?)\]',
-        r'"video_url"\s*:\s*"(https?://[^"]+)"',
-    ]
-
-    # Extract display_url (images)
-    display_urls = re.findall(r'"display_url"\s*:\s*"(https?://[^"]+)"', html)
-    for url in display_urls:
-        clean = url.replace("\\u0026", "&").replace("\\/", "/")
-        if clean not in images:
+    # The embed page stores media data as double-escaped JSON.
+    # Extract display_url values (images) directly via regex.
+    display_matches = re.findall(r'\\"display_url\\":\\"(.*?)\\"', html)
+    seen = set()
+    for raw in display_matches:
+        clean = (raw
+            .replace("\\\\/", "/")
+            .replace("\\/", "/")
+            .replace("\\\\u0026", "&")
+            .replace("\\u0026", "&"))
+        if clean not in seen:
+            seen.add(clean)
             images.append(clean)
 
-    # Extract video_url
-    video_urls = re.findall(r'"video_url"\s*:\s*"(https?://[^"]+)"', html)
-    for url in video_urls:
-        clean = url.replace("\\u0026", "&").replace("\\/", "/")
-        if clean not in videos:
+    # Extract video_url values
+    video_matches = re.findall(r'\\"video_url\\":\\"(.*?)\\"', html)
+    seen_v = set()
+    for raw in video_matches:
+        clean = (raw
+            .replace("\\\\/", "/")
+            .replace("\\/", "/")
+            .replace("\\\\u0026", "&")
+            .replace("\\u0026", "&"))
+        if clean not in seen_v:
+            seen_v.add(clean)
             videos.append(clean)
 
-    # Method 2: Extract from img tags with class EmbeddedMediaImage
-    img_tags = re.findall(
-        r'class="EmbeddedMediaImage"[^>]*src="(https?://[^"]+)"', html
-    )
-    for url in img_tags:
-        clean = url.replace("&amp;", "&")
-        if clean not in images:
-            images.append(clean)
+    # Fallback: extract from img tags if no display_url found
+    if not images:
+        img_tags = re.findall(
+            r'class="EmbeddedMediaImage"[^>]*src="(https?://[^"]+)"', html
+        )
+        for url in img_tags:
+            clean = url.replace("&amp;", "&")
+            if clean not in images:
+                images.append(clean)
 
-    # Method 3: Extract from og:image meta or other img sources
-    og_images = re.findall(r'property="og:image"\s+content="(https?://[^"]+)"', html)
-    for url in og_images:
-        clean = url.replace("&amp;", "&")
-        if clean not in images:
-            images.append(clean)
-
-    # Method 4: Look for high-res images in srcset or data attributes
-    srcset_urls = re.findall(r'srcset="(https?://[^"\s]+)', html)
-    for url in srcset_urls:
-        clean = url.replace("&amp;", "&")
-        if clean not in images:
-            images.append(clean)
-
-    # Method 5: Extract from embedded JSON blob (carousel data)
-    json_match = re.search(r'window\.__additionalDataLoaded\s*\(\s*[\'"][^\'"]*[\'"]\s*,\s*({.+?})\s*\)\s*;', html)
-    if json_match:
-        try:
-            data = json.loads(json_match.group(1))
-            media = (
-                data.get("shortcode_media")
-                or data.get("graphql", {}).get("shortcode_media")
-                or {}
-            )
-            _extract_from_media_obj(media, images, videos)
-        except (json.JSONDecodeError, KeyError):
-            pass
-
-    # Method 6: Try the gql_data embedded in the page
-    gql_match = re.search(r'"gql_data"\s*:\s*({.+?})\s*,\s*"[a-z]', html)
-    if gql_match:
-        try:
-            data = json.loads(gql_match.group(1))
-            media = data.get("shortcode_media", {})
-            _extract_from_media_obj(media, images, videos)
-        except (json.JSONDecodeError, KeyError):
-            pass
+    # Fallback: any scontent img src
+    if not images:
+        scontent_urls = re.findall(r'src="(https://scontent[^"]+)"', html)
+        for url in scontent_urls:
+            clean = url.replace("&amp;", "&")
+            # Skip profile pictures
+            if "/v/t51.2885-19/" not in clean and clean not in images:
+                images.append(clean)
 
     return {"images": images, "videos": videos}
 
