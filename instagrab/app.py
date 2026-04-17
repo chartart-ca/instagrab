@@ -42,49 +42,132 @@ def _unescape_url(raw: str) -> str:
 
 
 def scrape_embed_page(shortcode: str) -> dict:
-    """Scrape media URLs from Instagram's public embed page."""
-    embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
-    resp = req.get(embed_url, headers=HEADERS, timeout=10)
-    resp.raise_for_status()
-    html = resp.text
-
+    """Extract media URLs from an Instagram post using multiple strategies."""
     images, videos = [], []
-    seen, seen_v = set(), set()
 
-    # Double-escaped JSON: \"display_url\":\"https:\/\/...\"
-    for raw in re.findall(r'\\"display_url\\":\\"(.*?)\\"', html):
-        clean = _unescape_url(raw)
-        if clean and clean not in seen:
-            seen.add(clean)
-            images.append(clean)
+    # Strategy 1: Try the embed page (works when Instagram serves SSR version)
+    try:
+        embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
+        resp = req.get(embed_url, headers=HEADERS, timeout=10)
+        resp.raise_for_status()
+        html = resp.text
 
-    for raw in re.findall(r'\\"video_url\\":\\"(.*?)\\"', html):
-        clean = _unescape_url(raw)
-        if clean and clean not in seen_v:
-            seen_v.add(clean)
-            videos.append(clean)
-
-    # Single-escaped fallback
-    if not images:
-        for raw in re.findall(r'"display_url"\s*:\s*"(https?://[^"]+)"', html):
+        seen = set()
+        for raw in re.findall(r'\\"display_url\\":\\"(.*?)\\"', html):
             clean = _unescape_url(raw)
             if clean and clean not in seen:
                 seen.add(clean)
                 images.append(clean)
 
-    # EmbeddedMediaImage fallback
-    if not images:
-        for url in re.findall(r'class="EmbeddedMediaImage"[^>]*src="(https?://[^"]+)"', html):
-            clean = url.replace("&amp;", "&")
-            if clean not in images:
+        seen_v = set()
+        for raw in re.findall(r'\\"video_url\\":\\"(.*?)\\"', html):
+            clean = _unescape_url(raw)
+            if clean and clean not in seen_v:
+                seen_v.add(clean)
+                videos.append(clean)
+
+        # Single-escaped fallback
+        if not images:
+            for raw in re.findall(r'"display_url"\s*:\s*"(https?://[^"]+)"', html):
+                clean = _unescape_url(raw)
+                if clean and clean not in seen:
+                    seen.add(clean)
+                    images.append(clean)
+
+        # EmbeddedMediaImage fallback
+        if not images:
+            for url in re.findall(r'class="EmbeddedMediaImage"[^>]*src="(https?://[^"]+)"', html):
+                clean = url.replace("&amp;", "&")
+                if clean not in images:
+                    images.append(clean)
+
+        if images or videos:
+            return {"images": images, "videos": videos}
+    except Exception:
+        pass
+
+    # Strategy 2: Try /media/ endpoint (redirects to image for single posts)
+    try:
+        media_url = f"https://www.instagram.com/p/{shortcode}/media/?size=l"
+        resp = req.head(media_url, headers=HEADERS, timeout=10, allow_redirects=True)
+        final_url = resp.url
+        if "scontent" in final_url or "cdninstagram" in final_url:
+            images.append(final_url)
+            return {"images": images, "videos": videos}
+    except Exception:
+        pass
+
+    # Strategy 3: Try the non-captioned embed (sometimes different response)
+    try:
+        embed_url2 = f"https://www.instagram.com/p/{shortcode}/embed/"
+        resp2 = req.get(embed_url2, headers=HEADERS, timeout=10)
+        html2 = resp2.text
+
+        seen = set()
+        for raw in re.findall(r'\\"display_url\\":\\"(.*?)\\"', html2):
+            clean = _unescape_url(raw)
+            if clean and clean not in seen:
+                seen.add(clean)
                 images.append(clean)
 
-    # scontent src fallback
-    if not images:
-        for url in re.findall(r'src="(https://scontent[^"]+)"', html):
-            clean = url.replace("&amp;", "&")
-            if "/v/t51.2885-19/" not in clean and clean not in images:
-                images.append(clean)
+        for raw in re.findall(r'\\"video_url\\":\\"(.*?)\\"', html2):
+            clean = _unescape_url(raw)
+            if clean not in videos:
+                videos.append(clean)
+
+        # img src fallback
+        if not images:
+            for url in re.findall(r'src="(https://scontent[^"]+)"', html2):
+                clean = url.replace("&amp;", "&")
+                if "/v/t51.2885-19/" not in clean and clean not in images:
+                    images.append(clean)
+
+        if images or videos:
+            return {"images": images, "videos": videos}
+    except Exception:
+        pass
+
+    # Strategy 4: Use Instagram's GraphQL via different user agent (mobile)
+    try:
+        mobile_headers = {
+            "User-Agent": "Instagram 317.0.0.34.109 Android (30/11; 420dpi; 1080x2220; samsung; SM-G991B; o1s; exynos2100)",
+            "Accept": "*/*",
+        }
+        api_url = f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis"
+        resp3 = req.get(api_url, headers=mobile_headers, timeout=10)
+        if resp3.status_code == 200:
+            try:
+                data = resp3.json()
+                media = (
+                    data.get("graphql", {}).get("shortcode_media")
+                    or data.get("items", [{}])[0]
+                    or {}
+                )
+                _extract_from_media_obj(media, images, videos)
+
+                # Handle Instagram API v2 format
+                if not images and not videos and "items" in data:
+                    for item in data["items"]:
+                        carousel = item.get("carousel_media", [])
+                        if carousel:
+                            for cm in carousel:
+                                img_versions = cm.get("image_versions2", {}).get("candidates", [])
+                                if img_versions:
+                                    images.append(img_versions[0]["url"])
+                                vid_versions = cm.get("video_versions", [])
+                                if vid_versions:
+                                    videos.append(vid_versions[0]["url"])
+                        else:
+                            img_versions = item.get("image_versions2", {}).get("candidates", [])
+                            if img_versions:
+                                images.append(img_versions[0]["url"])
+                            vid_versions = item.get("video_versions", [])
+                            if vid_versions:
+                                videos.append(vid_versions[0]["url"])
+            except (ValueError, KeyError, IndexError):
+                pass
+    except Exception:
+        pass
 
     return {"images": images, "videos": videos}
 
