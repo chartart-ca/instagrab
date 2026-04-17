@@ -1,8 +1,8 @@
 import re
 
-import instaloader
 import yt_dlp
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, Response
+import requests as req
 
 app = Flask(__name__)
 
@@ -20,52 +20,52 @@ def extract_shortcode(url: str) -> str | None:
     return None
 
 
-def get_post_media_urls(shortcode: str) -> dict:
-    """Extract direct media URLs from an Instagram post (no downloading).
+def get_media_urls_ytdlp(url: str) -> dict:
+    """Extract direct media URLs from an Instagram post/reel using yt-dlp.
 
+    Works for single posts, carousels, and reels without authentication.
     Returns dict with 'images' and 'videos' lists of URLs.
     """
-    loader = instaloader.Instaloader(
-        download_pictures=False,
-        download_videos=False,
-        download_video_thumbnails=False,
-        download_geotags=False,
-        download_comments=False,
-        save_metadata=False,
-        compress_json=False,
-    )
-
-    post = instaloader.Post.from_shortcode(loader.context, shortcode)
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": False,
+        "no_check_certificates": True,
+        "socket_timeout": 10,
+        "extractor_args": {"instagram": {"skip": ["dash"]}},
+    }
 
     images = []
     videos = []
 
-    if post.typename == "GraphSidecar":
-        for node in post.get_sidecar_nodes():
-            if node.is_video:
-                videos.append(node.video_url)
-            else:
-                images.append(node.display_url)
-    elif post.is_video:
-        videos.append(post.video_url)
-    else:
-        images.append(post.url)
-
-    return {"images": images, "videos": videos}
-
-
-def get_reel_direct_url(url: str) -> str:
-    """Extract the direct video URL for a reel using yt-dlp (no downloading)."""
-    ydl_opts = {
-        "format": "best[ext=mp4]/best",
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-    }
-
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
-        return info["url"]
+
+        if info is None:
+            return {"images": [], "videos": []}
+
+        # Carousel / multi-post — yt-dlp returns entries
+        if "entries" in info and info["entries"]:
+            for entry in info["entries"]:
+                if entry is None:
+                    continue
+                if entry.get("ext") in ("mp4", "webm") or entry.get("vcodec", "none") != "none":
+                    videos.append(entry["url"])
+                else:
+                    img_url = entry.get("url") or entry.get("thumbnail")
+                    if img_url:
+                        images.append(img_url)
+        else:
+            # Single item
+            if info.get("ext") in ("mp4", "webm") or info.get("vcodec", "none") != "none":
+                videos.append(info["url"])
+            else:
+                img_url = info.get("url") or info.get("thumbnail")
+                if img_url:
+                    images.append(img_url)
+
+    return {"images": images, "videos": videos}
 
 
 @app.route("/")
@@ -85,7 +85,7 @@ def get_post_urls():
         return jsonify({"error": "Invalid Instagram URL"}), 400
 
     try:
-        media = get_post_media_urls(shortcode)
+        media = get_media_urls_ytdlp(url)
         if not media["images"] and not media["videos"]:
             return jsonify({"error": "No content found in this post"}), 404
 
@@ -110,7 +110,17 @@ def get_reel_url():
         return jsonify({"error": "Invalid Instagram URL"}), 400
 
     try:
-        direct_url = get_reel_direct_url(url)
+        ydl_opts = {
+            "format": "best[ext=mp4]/best",
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+        }
+
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            direct_url = info["url"]
+
         return jsonify({
             "shortcode": shortcode,
             "url": direct_url,
@@ -119,24 +129,22 @@ def get_reel_url():
         return jsonify({"error": f"Failed to fetch reel: {str(e)}"}), 500
 
 
-# Proxy endpoint — browser can't fetch Instagram CDN directly (CORS)
 @app.route("/proxy")
 def proxy_media():
     """Proxy Instagram CDN media to bypass CORS restrictions."""
-    import requests as req
-
     media_url = request.args.get("url", "")
     if not media_url:
         return "Missing url param", 400
 
-    # Only allow Instagram CDN domains
-    allowed = ("instagram", "cdninstagram", "fbcdn")
+    # Only allow Instagram/Facebook CDN domains
+    allowed = ("instagram", "cdninstagram", "fbcdn", "scontent")
     if not any(domain in media_url for domain in allowed):
         return "URL not allowed", 403
 
     try:
-        resp = req.get(media_url, timeout=30, stream=True)
-        from flask import Response
+        resp = req.get(media_url, timeout=30, stream=True, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        })
         return Response(
             resp.iter_content(chunk_size=8192),
             content_type=resp.headers.get("Content-Type", "application/octet-stream"),
@@ -152,5 +160,5 @@ def proxy_media():
 if __name__ == "__main__":
     import os
     port = int(os.environ.get("PORT", 5000))
-    debug = os.environ.get("RENDER") is None
+    debug = os.environ.get("VERCEL") is None
     app.run(debug=debug, host="0.0.0.0", port=port)

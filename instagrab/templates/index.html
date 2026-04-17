@@ -768,6 +768,7 @@
     // Fetch an image via our proxy and return as a data URL
     async function fetchImageAsDataURL(imageUrl) {
         const resp = await fetch('/proxy?url=' + encodeURIComponent(imageUrl));
+        if (!resp.ok) throw new Error('Failed to download image');
         const blob = await resp.blob();
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -831,32 +832,37 @@
             const data = await resp.json();
             const totalItems = data.images.length + data.videos.length;
 
-            // Step 2: Download images in browser via proxy
+            // Step 2: Download ALL images in parallel via proxy
             if (data.images.length > 0) {
                 setStatus(status, 'loading', `Downloading ${data.images.length} image(s)...`, '📥');
+                showProgress(progress, true, 30);
             }
 
-            const imageDataURLs = [];
-            for (let i = 0; i < data.images.length; i++) {
-                const pct = Math.round(((i + 1) / totalItems) * 80);
-                showProgress(progress, true, pct);
-                imageDataURLs.push(await fetchImageAsDataURL(data.images[i]));
-            }
+            const imageDataURLs = await Promise.all(
+                data.images.map(imgUrl => fetchImageAsDataURL(imgUrl))
+            );
+            showProgress(progress, true, 70);
 
             // Step 3: Build PDF in browser
             if (imageDataURLs.length > 0) {
                 setStatus(status, 'loading', 'Creating PDF...', '📄');
-                showProgress(progress, true, 90);
+                showProgress(progress, true, 85);
                 const pdfBlob = await buildPDF(imageDataURLs);
                 downloadBlob(pdfBlob, `instagram_${data.shortcode}.pdf`);
             }
 
-            // Step 4: Download videos directly via proxy
-            for (let i = 0; i < data.videos.length; i++) {
-                setStatus(status, 'loading', `Downloading video ${i + 1} of ${data.videos.length}...`, '🎬');
-                const vidResp = await fetch('/proxy?url=' + encodeURIComponent(data.videos[i]));
-                const vidBlob = await vidResp.blob();
-                downloadBlob(vidBlob, `instagram_${data.shortcode}_video_${i + 1}.mp4`);
+            // Step 4: Download videos in parallel via proxy
+            if (data.videos.length > 0) {
+                setStatus(status, 'loading', `Downloading ${data.videos.length} video(s)...`, '🎬');
+                showProgress(progress, true, 92);
+                const videoBlobs = await Promise.all(
+                    data.videos.map(vidUrl =>
+                        fetch('/proxy?url=' + encodeURIComponent(vidUrl)).then(r => r.blob())
+                    )
+                );
+                videoBlobs.forEach((blob, i) => {
+                    downloadBlob(blob, `instagram_${data.shortcode}_video_${i + 1}.mp4`);
+                });
             }
 
             showProgress(progress, false);
