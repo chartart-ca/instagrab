@@ -112,14 +112,19 @@ def scrape_embed_page(shortcode: str) -> dict:
 
 
 def _unescape_url(raw: str) -> str:
-    """Clean up escaped URL from Instagram's embed page."""
-    return (raw
+    """Clean up escaped URL from Instagram's embed page and ensure JPEG format."""
+    url = (raw
         .replace("\\\\/", "/")
         .replace("\\/", "/")
         .replace("\\\\u0026", "&")
         .replace("\\u0026", "&")
         .replace("&amp;", "&")
         .replace("\\u0025", "%"))
+    # Ensure Instagram CDN serves JPEG instead of HEIC
+    if "scontent" in url and "dst-jpg" not in url:
+        if "stp=" in url:
+            url = re.sub(r'stp=([^&]+)', r'stp=dst-jpg_e35_\1', url)
+    return url
 
 
 def _extract_from_media_obj(media: dict, images: list, videos: list):
@@ -209,7 +214,11 @@ def get_reel_url():
 
 @app.route("/proxy")
 def proxy_media():
-    """Proxy Instagram CDN media to bypass CORS restrictions."""
+    """Proxy Instagram CDN media to bypass CORS restrictions.
+    
+    Ensures images are served as JPEG (Instagram sometimes serves HEIC
+    which browsers/jsPDF can't handle).
+    """
     media_url = request.args.get("url", "")
     if not media_url:
         return "Missing url param", 400
@@ -218,11 +227,25 @@ def proxy_media():
     if not any(domain in media_url for domain in allowed):
         return "URL not allowed", 403
 
+    # Force JPEG conversion via Instagram's CDN params
+    # If URL has stp= param, ensure it requests jpg format
+    if "dst-jpg" not in media_url and ".heic" in media_url:
+        # Instagram CDN supports format conversion via stp parameter
+        if "stp=" in media_url:
+            media_url = re.sub(r'stp=([^&]+)', r'stp=dst-jpg_e35_\1', media_url)
+        else:
+            sep = "&" if "?" in media_url else "?"
+            media_url += sep + "stp=dst-jpg_e35"
+
     try:
         resp = req.get(media_url, timeout=30, stream=True, headers=HEADERS)
+        content_type = resp.headers.get("Content-Type", "application/octet-stream")
+        # Override HEIC content type to JPEG
+        if "heic" in content_type or "heif" in content_type:
+            content_type = "image/jpeg"
         return Response(
             resp.iter_content(chunk_size=8192),
-            content_type=resp.headers.get("Content-Type", "application/octet-stream"),
+            content_type=content_type,
             headers={
                 "Cache-Control": "public, max-age=3600",
                 "Access-Control-Allow-Origin": "*",
@@ -230,40 +253,6 @@ def proxy_media():
         )
     except Exception:
         return "Failed to fetch media", 502
-
-
-# Debug endpoint — remove after testing
-@app.route("/debug")
-def debug_embed():
-    """Debug: show what Instagram returns for this shortcode on Vercel's IP."""
-    shortcode = request.args.get("code", "")
-    if not shortcode:
-        return jsonify({"error": "Pass ?code=SHORTCODE"}), 400
-
-    embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
-    resp = req.get(embed_url, headers=HEADERS, timeout=10)
-    html = resp.text
-
-    info = {
-        "status_code": resp.status_code,
-        "html_length": len(html),
-        "has_gql_data": "gql_data" in html,
-        "has_display_url": "display_url" in html,
-        "has_video_url": "video_url" in html,
-        "has_EmbeddedMediaImage": "EmbeddedMediaImage" in html,
-        "has_login_required": "login" in html.lower()[:5000],
-        "display_url_escaped_count": len(re.findall(r'\\"display_url\\"', html)),
-        "display_url_normal_count": len(re.findall(r'"display_url"', html)),
-        "scontent_count": html.count("scontent"),
-        "first_2000_chars": html[:2000],
-    }
-
-    media = scrape_embed_page(shortcode)
-    info["extracted_images"] = len(media["images"])
-    info["extracted_videos"] = len(media["videos"])
-    info["image_urls"] = media["images"][:3]
-
-    return jsonify(info)
 
 
 if __name__ == "__main__":
