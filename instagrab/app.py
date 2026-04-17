@@ -11,6 +11,9 @@ HEADERS = {
                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.instagram.com/",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
 }
 
 
@@ -31,9 +34,8 @@ def extract_shortcode(url: str) -> str | None:
 def scrape_embed_page(shortcode: str) -> dict:
     """Scrape media URLs from Instagram's public embed page.
 
-    The embed page at instagram.com/p/{shortcode}/embed/ is publicly
-    accessible (no login) and contains media URLs in its HTML/JS.
-    Returns dict with 'images' and 'videos' lists.
+    Uses multiple extraction strategies to handle different HTML formats
+    that Instagram may serve to different IPs/regions.
     """
     embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
     resp = req.get(embed_url, headers=HEADERS, timeout=10)
@@ -43,34 +45,42 @@ def scrape_embed_page(shortcode: str) -> dict:
     images = []
     videos = []
 
-    # The embed page stores media data as double-escaped JSON.
-    # Extract display_url values (images) directly via regex.
+    # Strategy 1: Double-escaped JSON (most common format)
+    # Pattern: \"display_url\":\"https:\/\/scontent...\"
     display_matches = re.findall(r'\\"display_url\\":\\"(.*?)\\"', html)
     seen = set()
     for raw in display_matches:
-        clean = (raw
-            .replace("\\\\/", "/")
-            .replace("\\/", "/")
-            .replace("\\\\u0026", "&")
-            .replace("\\u0026", "&"))
-        if clean not in seen:
+        clean = _unescape_url(raw)
+        if clean and clean not in seen:
             seen.add(clean)
             images.append(clean)
 
-    # Extract video_url values
     video_matches = re.findall(r'\\"video_url\\":\\"(.*?)\\"', html)
     seen_v = set()
     for raw in video_matches:
-        clean = (raw
-            .replace("\\\\/", "/")
-            .replace("\\/", "/")
-            .replace("\\\\u0026", "&")
-            .replace("\\u0026", "&"))
-        if clean not in seen_v:
+        clean = _unescape_url(raw)
+        if clean and clean not in seen_v:
             seen_v.add(clean)
             videos.append(clean)
 
-    # Fallback: extract from img tags if no display_url found
+    # Strategy 2: Single-escaped JSON (alternate format)
+    if not images:
+        display_matches2 = re.findall(r'"display_url"\s*:\s*"(https?://[^"]+)"', html)
+        for raw in display_matches2:
+            clean = _unescape_url(raw)
+            if clean and clean not in seen:
+                seen.add(clean)
+                images.append(clean)
+
+    if not videos:
+        video_matches2 = re.findall(r'"video_url"\s*:\s*"(https?://[^"]+)"', html)
+        for raw in video_matches2:
+            clean = _unescape_url(raw)
+            if clean and clean not in seen_v:
+                seen_v.add(clean)
+                videos.append(clean)
+
+    # Strategy 3: EmbeddedMediaImage class on img tags
     if not images:
         img_tags = re.findall(
             r'class="EmbeddedMediaImage"[^>]*src="(https?://[^"]+)"', html
@@ -80,16 +90,36 @@ def scrape_embed_page(shortcode: str) -> dict:
             if clean not in images:
                 images.append(clean)
 
-    # Fallback: any scontent img src
+    # Strategy 4: Any scontent CDN image in src attributes
     if not images:
         scontent_urls = re.findall(r'src="(https://scontent[^"]+)"', html)
         for url in scontent_urls:
             clean = url.replace("&amp;", "&")
-            # Skip profile pictures
             if "/v/t51.2885-19/" not in clean and clean not in images:
                 images.append(clean)
 
+    # Strategy 5: Look for image URLs in any context (last resort)
+    if not images:
+        all_scontent = re.findall(
+            r'(https?://scontent[a-z0-9-]*\.cdninstagram\.com/[^\s"\\]+)', html
+        )
+        for url in all_scontent:
+            clean = _unescape_url(url)
+            if clean and "/v/t51.2885-19/" not in clean and clean not in images:
+                images.append(clean)
+
     return {"images": images, "videos": videos}
+
+
+def _unescape_url(raw: str) -> str:
+    """Clean up escaped URL from Instagram's embed page."""
+    return (raw
+        .replace("\\\\/", "/")
+        .replace("\\/", "/")
+        .replace("\\\\u0026", "&")
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&")
+        .replace("\\u0025", "%"))
 
 
 def _extract_from_media_obj(media: dict, images: list, videos: list):
@@ -97,7 +127,6 @@ def _extract_from_media_obj(media: dict, images: list, videos: list):
     if not media:
         return
 
-    # Single post
     if media.get("is_video") and media.get("video_url"):
         url = media["video_url"]
         if url not in videos:
@@ -107,7 +136,6 @@ def _extract_from_media_obj(media: dict, images: list, videos: list):
         if url not in images:
             images.append(url)
 
-    # Carousel / sidecar
     edges = media.get("edge_sidecar_to_children", {}).get("edges", [])
     for edge in edges:
         node = edge.get("node", {})
@@ -172,7 +200,6 @@ def get_reel_url():
         if media["videos"]:
             return jsonify({"shortcode": shortcode, "url": media["videos"][0]})
         elif media["images"]:
-            # Reel might only expose thumbnail
             return jsonify({"shortcode": shortcode, "url": media["images"][0]})
         else:
             return jsonify({"error": "No content found. The reel may be private."}), 404
@@ -203,6 +230,40 @@ def proxy_media():
         )
     except Exception:
         return "Failed to fetch media", 502
+
+
+# Debug endpoint — remove after testing
+@app.route("/debug")
+def debug_embed():
+    """Debug: show what Instagram returns for this shortcode on Vercel's IP."""
+    shortcode = request.args.get("code", "")
+    if not shortcode:
+        return jsonify({"error": "Pass ?code=SHORTCODE"}), 400
+
+    embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
+    resp = req.get(embed_url, headers=HEADERS, timeout=10)
+    html = resp.text
+
+    info = {
+        "status_code": resp.status_code,
+        "html_length": len(html),
+        "has_gql_data": "gql_data" in html,
+        "has_display_url": "display_url" in html,
+        "has_video_url": "video_url" in html,
+        "has_EmbeddedMediaImage": "EmbeddedMediaImage" in html,
+        "has_login_required": "login" in html.lower()[:5000],
+        "display_url_escaped_count": len(re.findall(r'\\"display_url\\"', html)),
+        "display_url_normal_count": len(re.findall(r'"display_url"', html)),
+        "scontent_count": html.count("scontent"),
+        "first_2000_chars": html[:2000],
+    }
+
+    media = scrape_embed_page(shortcode)
+    info["extracted_images"] = len(media["images"])
+    info["extracted_videos"] = len(media["videos"])
+    info["image_urls"] = media["images"][:3]
+
+    return jsonify(info)
 
 
 if __name__ == "__main__":
