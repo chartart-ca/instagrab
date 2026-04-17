@@ -105,6 +105,108 @@ def proxy_media():
         return "Failed to fetch media", 502
 
 
+@app.route("/snapinsta", methods=["POST"])
+def snapinsta_proxy():
+    """Use SnapInsta's backend to extract Instagram media URLs."""
+    data = request.get_json(silent=True)
+    if not data or not data.get("url"):
+        return jsonify({"error": "Missing url"}), 400
+
+    insta_url = data["url"]
+
+    try:
+        # Step 1: Get CSRF token
+        page_resp = req.get("https://snapinst.app/", timeout=8)
+        token_match = re.search(r'name="token" value="(.*?)"', page_resp.text)
+        if not token_match:
+            return jsonify({"error": "Could not get token"}), 502
+        token = token_match.group(1)
+
+        # Step 2: POST URL + token
+        post_resp = req.post(
+            "https://snapinst.app/action2.php",
+            data={"url": insta_url, "token": token},
+            headers={"Referer": "https://snapinst.app/"},
+            timeout=10,
+        )
+        js_code = post_resp.text
+
+        # Step 3: Extract variables and deobfuscate
+        var_match = re.search(r'\("(\w+)",\d+,"(\w+)",(\d+),(\d+),\d+\)', js_code)
+        if not var_match:
+            return jsonify({"error": "Could not parse response"}), 502
+
+        h, n, t, e = var_match.group(1), var_match.group(2), int(var_match.group(3)), int(var_match.group(4))
+        html_source = _snapinsta_deobfuscate(h, n, t, e)
+
+        # Step 4: Parse download links
+        images, videos = _parse_snapinsta_html(html_source)
+
+        return jsonify({"images": images, "videos": videos})
+    except Exception as ex:
+        return jsonify({"error": f"SnapInsta failed: {str(ex)}"}), 502
+
+
+def _snapinsta_convert_base(d, e, f):
+    g = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
+    h = g[:e]
+    i = g[:f]
+    j = 0
+    for idx, c in enumerate(reversed(d)):
+        pos = h.find(c)
+        if pos != -1:
+            j += pos * (e ** idx)
+    k = ""
+    temp = j
+    while temp:
+        k = i[temp % f] + k
+        temp //= f
+    return k or "0"
+
+
+def _snapinsta_deobfuscate(h, n, t, e):
+    r = ""
+    i = 0
+    while i < len(h):
+        s = ""
+        while i < len(h) and h[i] != n[e]:
+            s += h[i]
+            i += 1
+        s = "".join(str(n.index(c)) for c in s if c in n)
+        r += chr(int(_snapinsta_convert_base(s, e, 10)) - t)
+        i += 1
+    return r
+
+
+def _parse_snapinsta_html(html_source):
+    images, videos = [], []
+
+    # Find all href/src with token params
+    token_urls = re.findall(r'(?:href|src)="([^"]*token=[^"]*)"', html_source)
+    for url in token_urls:
+        try:
+            token_part = url.split("token=")[1].split("&")[0]
+            parts = token_part.split(".")
+            for part in parts:
+                try:
+                    import base64
+                    decoded = base64.b64decode(part).decode("utf-8")
+                    data = json.loads(decoded)
+                    if data.get("url"):
+                        filename = data.get("filename", "")
+                        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+                        if ext in ("mp4", "webm"):
+                            videos.append(data["url"])
+                        else:
+                            images.append(data["url"])
+                except Exception:
+                    break
+        except Exception:
+            continue
+
+    return images, videos
+
+
 @app.route("/fetch-embed")
 def fetch_embed():
     """Proxy the Instagram embed page so the browser can parse it."""

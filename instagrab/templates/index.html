@@ -1035,56 +1035,16 @@
 
     async function fetchViaSnapInsta(instaUrl) {
         try {
-            // Step 1: Get token
-            const pageResp = await fetch('https://snapinst.app/', { signal: AbortSignal.timeout(8000) });
-            const pageHtml = await pageResp.text();
-            const tokenMatch = pageHtml.match(/name="token" value="(.*?)"/);
-            if (!tokenMatch) return null;
-            const token = tokenMatch[1];
-
-            // Step 2: Post URL + token
-            const formData = new URLSearchParams({ url: instaUrl, token: token });
-            const resp = await fetch('https://snapinst.app/action2.php', {
+            // Route through our server to avoid CORS
+            const resp = await fetch('/snapinsta', {
                 method: 'POST',
-                body: formData,
-                headers: { 'Referer': 'https://snapinst.app/' },
-                signal: AbortSignal.timeout(10000),
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: instaUrl }),
+                signal: AbortSignal.timeout(15000),
             });
-            const jsCode = await resp.text();
-
-            // Step 3: Extract variables and deobfuscate
-            const varMatch = jsCode.match(/\("(\w+)",\d+,"(\w+)",(\d+),(\d+),\d+\)/);
-            if (!varMatch) return null;
-            const [, h, n, t, e] = varMatch;
-            const htmlSource = deobfuscator(h, n, parseInt(t), parseInt(e));
-
-            // Step 4: Parse download links from decoded HTML
-            const images = [], videos = [];
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(htmlSource, 'text/html');
-
-            // Extract from <a> tags with token params
-            doc.querySelectorAll('a[href*="token"]').forEach(a => {
-                const href = a.getAttribute('href');
-                try {
-                    const tokenPart = href.split('token=')[1].split('&')[0];
-                    const parts = tokenPart.split('.');
-                    for (const part of parts) {
-                        try {
-                            const data = JSON.parse(atob(part));
-                            if (data.url) {
-                                const ext = (data.filename || '').split('.').pop().toLowerCase();
-                                if (['mp4', 'webm'].includes(ext)) videos.push(data.url);
-                                else images.push(data.url);
-                            }
-                        } catch (e) { break; }
-                    }
-                } catch (e) {}
-            });
-
-            if (images.length > 0 || videos.length > 0) {
-                return { images, videos };
-            }
+            if (!resp.ok) return null;
+            const data = await resp.json();
+            if (data.images?.length > 0 || data.videos?.length > 0) return data;
         } catch (e) {
             console.warn('SnapInsta failed:', e.message);
         }
