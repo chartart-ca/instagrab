@@ -354,6 +354,58 @@
         .tab-btn:focus-visible, .url-input:focus-visible, .submit-btn:focus-visible {
             outline: 2px solid var(--ig-pink); outline-offset: 2px;
         }
+
+        /* Skeleton loading animation */
+        .skeleton-wrapper {
+            display: none;
+            margin-top: 1.25rem;
+            animation: statusIn 0.3s ease;
+        }
+
+        .skeleton-wrapper.active { display: block; }
+
+        .skeleton-line {
+            height: 12px;
+            border-radius: 6px;
+            background: linear-gradient(90deg,
+                rgba(255,255,255,0.04) 25%,
+                rgba(255,255,255,0.1) 50%,
+                rgba(255,255,255,0.04) 75%);
+            background-size: 200% 100%;
+            animation: skeletonShimmer 1.5s ease infinite;
+            margin-bottom: 0.6rem;
+        }
+
+        .skeleton-line:nth-child(1) { width: 85%; }
+        .skeleton-line:nth-child(2) { width: 65%; }
+        .skeleton-line:nth-child(3) { width: 45%; animation-delay: 0.15s; }
+
+        .skeleton-preview {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 0.75rem;
+        }
+
+        .skeleton-thumb {
+            width: 56px;
+            height: 56px;
+            border-radius: 10px;
+            background: linear-gradient(135deg,
+                rgba(255,255,255,0.04) 25%,
+                rgba(255,255,255,0.1) 50%,
+                rgba(255,255,255,0.04) 75%);
+            background-size: 200% 100%;
+            animation: skeletonShimmer 1.5s ease infinite;
+        }
+
+        .skeleton-thumb:nth-child(2) { animation-delay: 0.1s; }
+        .skeleton-thumb:nth-child(3) { animation-delay: 0.2s; }
+        .skeleton-thumb:nth-child(4) { animation-delay: 0.3s; }
+
+        @keyframes skeletonShimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
     </style>
 </head>
 <body>
@@ -403,6 +455,17 @@
                     </button>
                 </form>
                 <div id="pdfProgress" class="progress-bar"><div class="progress-fill"></div></div>
+                <div id="pdfSkeleton" class="skeleton-wrapper">
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-preview">
+                        <div class="skeleton-thumb"></div>
+                        <div class="skeleton-thumb"></div>
+                        <div class="skeleton-thumb"></div>
+                        <div class="skeleton-thumb"></div>
+                    </div>
+                </div>
                 <div id="pdfStatus" class="status" role="status" aria-live="polite"></div>
             </div>
 
@@ -427,6 +490,17 @@
                     </button>
                 </form>
                 <div id="reelProgress" class="progress-bar"><div class="progress-fill"></div></div>
+                <div id="reelSkeleton" class="skeleton-wrapper">
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-preview">
+                        <div class="skeleton-thumb"></div>
+                        <div class="skeleton-thumb"></div>
+                        <div class="skeleton-thumb"></div>
+                        <div class="skeleton-thumb"></div>
+                    </div>
+                </div>
                 <div id="reelStatus" class="status" role="status" aria-live="polite"></div>
             </div>
         </div>
@@ -597,6 +671,53 @@
             }
         }
 
+        // ── Twinkling stars ──
+        const STAR_COUNT = 120;
+        const stars = [];
+
+        for (let i = 0; i < STAR_COUNT; i++) {
+            stars.push({
+                x: Math.random() * W,
+                y: Math.random() * H,
+                radius: 0.3 + Math.random() * 1.2,
+                twinkleSpeed: 0.5 + Math.random() * 3,
+                twinklePhase: Math.random() * Math.PI * 2,
+                baseOpacity: 0.15 + Math.random() * 0.5,
+            });
+        }
+
+        function drawStars() {
+            for (const s of stars) {
+                const twinkle = 0.3 + 0.7 * Math.abs(Math.sin(time * s.twinkleSpeed + s.twinklePhase));
+                const alpha = s.baseOpacity * twinkle;
+
+                // Star glow
+                ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.3})`;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.radius * 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Star core
+                ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Cross sparkle on bright stars
+                if (s.radius > 0.8 && twinkle > 0.7) {
+                    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.4})`;
+                    ctx.lineWidth = 0.5;
+                    const len = s.radius * 4 * twinkle;
+                    ctx.beginPath();
+                    ctx.moveTo(s.x - len, s.y);
+                    ctx.lineTo(s.x + len, s.y);
+                    ctx.moveTo(s.x, s.y - len);
+                    ctx.lineTo(s.x, s.y + len);
+                    ctx.stroke();
+                }
+            }
+        }
+
         // ── Aurora waves at top and bottom ──
         function drawAurora() {
             // Top aurora
@@ -659,6 +780,7 @@
             ctx.fillRect(0, 0, W, H);
 
             drawAurora();
+            drawStars();
             drawThreads();
             drawParticles();
             drawMouseGlow();
@@ -679,6 +801,10 @@
             for (const p of particles) {
                 p.x = Math.random() * W;
                 p.y = Math.random() * H;
+            }
+            for (const s of stars) {
+                s.x = Math.random() * W;
+                s.y = Math.random() * H;
             }
         });
     })();
@@ -736,6 +862,10 @@
         document.body.appendChild(a); a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+    }
+
+    function showSkeleton(id, show) {
+        document.getElementById(id).classList.toggle('active', show);
     }
 
     // Extract shortcode from Instagram URL
@@ -848,6 +978,7 @@
         btn.innerHTML = '<span class="spinner"></span> Processing...';
         status.style.display = 'none';
         showProgress(progress, true);
+        showSkeleton('pdfSkeleton', true);
         setStatus(status, 'loading', 'Fetching post data...', '⏳');
 
         try {
@@ -860,6 +991,8 @@
                 if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
             }
             if (!html) throw new Error('Could not fetch post. Please try again.');
+
+            showSkeleton('pdfSkeleton', false);
 
             // Step 2: Parse media URLs from HTML
             const media = parseEmbedHTML(html);
@@ -905,6 +1038,7 @@
 
         } catch (err) {
             showProgress(progress, false);
+            showSkeleton('pdfSkeleton', false);
             setStatus(status, 'error', err.message, '❌');
         } finally {
             btn.disabled = false;
@@ -931,6 +1065,7 @@
         btn.innerHTML = '<span class="spinner"></span> Downloading...';
         status.style.display = 'none';
         showProgress(progress, true);
+        showSkeleton('reelSkeleton', true);
         setStatus(status, 'loading', 'Fetching reel data...', '⏳');
 
         try {
@@ -942,6 +1077,8 @@
                 if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
             }
             if (!html) throw new Error('Could not fetch reel. Please try again.');
+
+            showSkeleton('reelSkeleton', false);
 
             const media = parseEmbedHTML(html);
             const videoUrl = media.videos[0] || media.images[0];
@@ -958,6 +1095,7 @@
             setStatus(status, 'success', 'Reel downloaded!', '✅');
         } catch (err) {
             showProgress(progress, false);
+            showSkeleton('reelSkeleton', false);
             setStatus(status, 'error', err.message, '❌');
         } finally {
             btn.disabled = false;
