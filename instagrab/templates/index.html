@@ -747,10 +747,11 @@
         URL.revokeObjectURL(url);
     }
 
-    // Fetch an image via our proxy and return as a data URL
+    // Fetch an image via our proxy and return as a JPEG data URL
+    // Uses canvas to convert any format (HEIC, WebP, etc.) to JPEG
     async function fetchImageAsDataURL(imageUrl) {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 20000); // 20s timeout per image
+        const timeout = setTimeout(() => controller.abort(), 25000);
         try {
             const resp = await fetch('/proxy?url=' + encodeURIComponent(imageUrl), {
                 signal: controller.signal
@@ -758,16 +759,29 @@
             clearTimeout(timeout);
             if (!resp.ok) throw new Error('Failed to download image');
             const blob = await resp.blob();
+
+            // Use canvas to convert to JPEG (handles HEIC, WebP, etc.)
+            const bitmap = await createImageBitmap(blob);
+            const canvas = document.createElement('canvas');
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            const ctx2d = canvas.getContext('2d');
+            ctx2d.drawImage(bitmap, 0, 0);
+            bitmap.close();
+
             return new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => resolve(reader.result);
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
+                canvas.toBlob(b => {
+                    if (!b) { reject(new Error('Canvas conversion failed')); return; }
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(b);
+                }, 'image/jpeg', 0.92);
             });
         } catch (e) {
             clearTimeout(timeout);
             console.warn('Image fetch failed:', e.message);
-            return null; // Skip failed images
+            return null;
         }
     }
 
