@@ -707,9 +707,12 @@
     // ═══════════════════════════════════════════════════════
 
     // Load jsPDF from CDN for client-side PDF generation
-    const jsPDFScript = document.createElement('script');
-    jsPDFScript.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js';
-    document.head.appendChild(jsPDFScript);
+    let jsPDFReady = new Promise((resolve) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js';
+        s.onload = () => resolve();
+        document.head.appendChild(s);
+    });
 
     // Tab switching
     const tabs = document.querySelectorAll('.tab-btn');
@@ -776,6 +779,7 @@
 
     // Build PDF from image data URLs using jsPDF
     async function buildPDF(imageDataURLs) {
+        await jsPDFReady;
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
         const pageW = 210, pageH = 297, margin = 10;
