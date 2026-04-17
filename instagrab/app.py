@@ -220,6 +220,26 @@ def proxy_media():
         return "Failed to fetch media", 502
 
 
+@app.route("/debug")
+def debug_embed():
+    shortcode = request.args.get("code", "")
+    if not shortcode:
+        return jsonify({"error": "Pass ?code=SHORTCODE"}), 400
+    embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
+    resp = req.get(embed_url, headers=HEADERS, timeout=10)
+    html = resp.text
+    media = scrape_embed_page(shortcode)
+    return jsonify({
+        "status": resp.status_code,
+        "html_len": len(html),
+        "has_display_url": "display_url" in html,
+        "has_login": "login" in html.lower()[:3000],
+        "images": len(media["images"]),
+        "videos": len(media["videos"]),
+        "sample": media["images"][:1],
+    })
+
+
 if __name__ == "__main__":
     import os
     port = int(os.environ.get("PORT", 5000))
