@@ -738,7 +738,78 @@
         URL.revokeObjectURL(url);
     }
 
-    // PDF Form — server builds PDF and streams it back
+    // Extract shortcode from Instagram URL
+    function getShortcode(url) {
+        const m = url.match(/instagram\.com\/(?:p|reel|reels)\/([A-Za-z0-9_-]+)/);
+        return m ? m[1] : null;
+    }
+
+    // Parse Instagram embed HTML for media URLs
+    function parseEmbedHTML(html) {
+        const images = [], videos = [];
+        const seen = new Set(), seenV = new Set();
+
+        // Double-escaped JSON: \"display_url\":\"...\"
+        const displayRe = /\\"display_url\\":\\"(.*?)\\"/g;
+        let m;
+        while ((m = displayRe.exec(html)) !== null) {
+            const clean = m[1].replace(/\\\\\//g, '/').replace(/\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/\\u0026/g, '&');
+            if (!seen.has(clean)) { seen.add(clean); images.push(clean); }
+        }
+
+        const videoRe = /\\"video_url\\":\\"(.*?)\\"/g;
+        while ((m = videoRe.exec(html)) !== null) {
+            const clean = m[1].replace(/\\\\\//g, '/').replace(/\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/\\u0026/g, '&');
+            if (!seenV.has(clean)) { seenV.add(clean); videos.push(clean); }
+        }
+
+        // Fallback: EmbeddedMediaImage
+        if (images.length === 0) {
+            const imgRe = /class="EmbeddedMediaImage"[^>]*src="(https?:\/\/[^"]+)"/g;
+            while ((m = imgRe.exec(html)) !== null) {
+                images.push(m[1].replace(/&amp;/g, '&'));
+            }
+        }
+
+        // Fallback: scontent src
+        if (images.length === 0) {
+            const scRe = /src="(https:\/\/scontent[^"]+)"/g;
+            while ((m = scRe.exec(html)) !== null) {
+                const clean = m[1].replace(/&amp;/g, '&');
+                if (!clean.includes('/v/t51.2885-19/')) images.push(clean);
+            }
+        }
+
+        return { images, videos };
+    }
+
+    // Fetch embed page HTML — tries our server proxy first, then public CORS proxies
+    async function fetchEmbedHTML(shortcode) {
+        const corsProxies = [
+            (url) => '/fetch-embed?code=' + shortcode, // Our server
+            (url) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(url),
+            (url) => 'https://corsproxy.io/?' + encodeURIComponent(url),
+        ];
+
+        const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
+
+        for (const makeUrl of corsProxies) {
+            try {
+                const resp = await fetch(makeUrl(embedUrl), { signal: AbortSignal.timeout(12000) });
+                if (!resp.ok) continue;
+                const html = await resp.text();
+                // Check if we got actual content (not just a JS shell)
+                if (html.includes('display_url') || html.includes('EmbeddedMediaImage') || html.includes('scontent')) {
+                    return html;
+                }
+            } catch (e) {
+                continue;
+            }
+        }
+        return null;
+    }
+
+    // PDF Form — browser scrapes embed page, server builds PDF
     document.getElementById('pdfForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const btn = document.getElementById('pdfBtn');
@@ -747,29 +818,65 @@
         const url = document.getElementById('postUrl').value.trim();
         if (!url) return;
 
+        const shortcode = getShortcode(url);
+        if (!shortcode) {
+            setStatus(status, 'error', 'Invalid Instagram URL', '❌');
+            return;
+        }
+
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> Processing...';
         status.style.display = 'none';
         showProgress(progress, true);
-        setStatus(status, 'loading', 'Downloading images and creating PDF...', '⏳');
+        setStatus(status, 'loading', 'Fetching post data...', '⏳');
 
         try {
-            const formData = new FormData();
-            formData.append('post_url', url);
-            const resp = await fetch('/create-pdf', { method: 'POST', body: formData });
+            // Step 1: Browser fetches embed page (via CORS proxy)
+            const html = await fetchEmbedHTML(shortcode);
+            if (!html) throw new Error('Could not fetch post. Try again in a moment.');
 
-            if (!resp.ok) {
-                const err = await resp.json();
-                throw new Error(err.error || 'Something went wrong');
+            // Step 2: Parse media URLs from HTML
+            const media = parseEmbedHTML(html);
+            if (media.images.length === 0 && media.videos.length === 0) {
+                throw new Error('No content found. The post may be private.');
             }
 
-            const blob = await resp.blob();
-            const contentDisp = resp.headers.get('Content-Disposition') || '';
-            const filename = contentDisp.match(/filename="?(.+?)"?$/)?.[1] || 'instagram_post.pdf';
+            showProgress(progress, true, 40);
+            setStatus(status, 'loading', `Found ${media.images.length} image(s). Building PDF...`, '📄');
 
-            downloadBlob(blob, filename);
+            // Step 3: Send image URLs to server to build PDF
+            if (media.images.length > 0) {
+                const resp = await fetch('/build-pdf', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ images: media.images, shortcode }),
+                });
+
+                if (!resp.ok) {
+                    const err = await resp.json();
+                    throw new Error(err.error || 'PDF generation failed');
+                }
+
+                const blob = await resp.blob();
+                downloadBlob(blob, `instagram_${shortcode}.pdf`);
+            }
+
+            // Step 4: Download videos via proxy
+            if (media.videos.length > 0) {
+                setStatus(status, 'loading', `Downloading ${media.videos.length} video(s)...`, '🎬');
+                for (let i = 0; i < media.videos.length; i++) {
+                    const vidResp = await fetch('/proxy?url=' + encodeURIComponent(media.videos[i]));
+                    const vidBlob = await vidResp.blob();
+                    downloadBlob(vidBlob, `instagram_${shortcode}_video_${i + 1}.mp4`);
+                }
+            }
+
             showProgress(progress, false);
-            setStatus(status, 'success', 'PDF downloaded!', '✅');
+            const parts = [];
+            if (media.images.length > 0) parts.push('PDF');
+            if (media.videos.length > 0) parts.push(`${media.videos.length} video(s)`);
+            setStatus(status, 'success', `Done! Downloaded ${parts.join(' + ')}`, '✅');
+
         } catch (err) {
             showProgress(progress, false);
             setStatus(status, 'error', err.message, '❌');
@@ -779,7 +886,7 @@
         }
     });
 
-    // Reel Form — server extracts direct URL, browser downloads via proxy
+    // Reel Form — browser scrapes embed, downloads video via proxy
     document.getElementById('reelForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const btn = document.getElementById('reelBtn');
@@ -788,26 +895,33 @@
         const url = document.getElementById('reelUrl').value.trim();
         if (!url) return;
 
+        const shortcode = getShortcode(url);
+        if (!shortcode) {
+            setStatus(status, 'error', 'Invalid Instagram URL', '❌');
+            return;
+        }
+
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> Downloading...';
         status.style.display = 'none';
         showProgress(progress, true);
-        setStatus(status, 'loading', 'Extracting reel URL...', '⏳');
+        setStatus(status, 'loading', 'Fetching reel data...', '⏳');
 
         try {
-            const formData = new FormData();
-            formData.append('reel_url', url);
-            const resp = await fetch('/get-reel-url', { method: 'POST', body: formData });
-            if (!resp.ok) { const err = await resp.json(); throw new Error(err.error || 'Something went wrong'); }
+            const html = await fetchEmbedHTML(shortcode);
+            if (!html) throw new Error('Could not fetch reel. Try again in a moment.');
 
-            const data = await resp.json();
+            const media = parseEmbedHTML(html);
+            const videoUrl = media.videos[0] || media.images[0];
+            if (!videoUrl) throw new Error('No content found. The reel may be private.');
 
             setStatus(status, 'loading', 'Downloading video...', '📥');
             showProgress(progress, true, 50);
-            const vidResp = await fetch('/proxy?url=' + encodeURIComponent(data.url));
+            const vidResp = await fetch('/proxy?url=' + encodeURIComponent(videoUrl));
             const vidBlob = await vidResp.blob();
 
-            downloadBlob(vidBlob, `reel_${data.shortcode}.mp4`);
+            const ext = media.videos.length > 0 ? 'mp4' : 'jpg';
+            downloadBlob(vidBlob, `reel_${shortcode}.${ext}`);
             showProgress(progress, false);
             setStatus(status, 'success', 'Reel downloaded!', '✅');
         } catch (err) {
