@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>InstaGrab — Download & Convert</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --ig-pink: #E1306C;
+            --ig-purple: #833AB4;
+            --ig-orange: #F77737;
+            --ig-yellow: #FCAF45;
+            --ig-blue: #405DE6;
+            --glass-bg: rgba(255, 255, 255, 0.06);
+            --glass-border: rgba(255, 255, 255, 0.1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            min-height: 100vh;
+            overflow-x: hidden;
+            background: #000;
+            color: #fff;
+        }
+
+        /* ── Canvas layers ── */
+        #bgCanvas {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+        }
+
+        /* Subtle noise overlay for texture */
+        .noise {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            opacity: 0.03;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+            pointer-events: none;
+        }
+
+        /* ── Content ── */
+        .content {
+            position: relative;
+            z-index: 1;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem 1rem 3rem;
+        }
+
+        /* Header */
+        .header {
+            text-align: center;
+            margin-bottom: 3rem;
+            animation: fadeInDown 0.8s ease;
+        }
+
+        @keyframes fadeInDown {
+            from { opacity: 0; transform: translateY(-30px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .logo {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-bottom: 1rem;
+        }
+
+        .logo-icon {
+            width: 56px;
+            height: 56px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, var(--ig-yellow), var(--ig-pink), var(--ig-purple));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.8rem;
+            box-shadow: 0 8px 32px rgba(225, 48, 108, 0.4);
+            animation: logoPulse 3s ease-in-out infinite;
+        }
+
+        @keyframes logoPulse {
+            0%, 100% { box-shadow: 0 8px 32px rgba(225, 48, 108, 0.4); transform: scale(1); }
+            50% { box-shadow: 0 8px 52px rgba(225, 48, 108, 0.6); transform: scale(1.04); }
+        }
+
+        .logo-text {
+            font-size: 2.5rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, var(--ig-yellow), var(--ig-pink), var(--ig-purple));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            letter-spacing: -0.02em;
+        }
+
+        .tagline {
+            color: rgba(255, 255, 255, 0.45);
+            font-size: 1.05rem;
+            font-weight: 300;
+            letter-spacing: 0.02em;
+        }
+
+        /* Tabs */
+        .tabs {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 2rem;
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 0.35rem;
+            backdrop-filter: blur(20px);
+            animation: fadeInUp 0.8s ease 0.2s both;
+        }
+
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .tab-btn {
+            padding: 0.75rem 1.75rem;
+            border: none;
+            border-radius: 12px;
+            font-family: inherit;
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.45);
+            background: transparent;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .tab-btn:hover { color: rgba(255, 255, 255, 0.8); }
+
+        .tab-btn.active {
+            background: linear-gradient(135deg, var(--ig-pink), var(--ig-purple));
+            color: #fff;
+            box-shadow: 0 4px 24px rgba(225, 48, 108, 0.35);
+        }
+
+        /* Cards */
+        .cards-wrapper {
+            width: 100%;
+            max-width: 520px;
+            animation: fadeInUp 0.8s ease 0.4s both;
+        }
+
+        .card {
+            display: none;
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 24px;
+            padding: 2.5rem;
+            backdrop-filter: blur(24px);
+            box-shadow: 0 24px 80px rgba(0, 0, 0, 0.4);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .card.active {
+            display: block;
+            animation: cardIn 0.4s ease;
+        }
+
+        @keyframes cardIn {
+            from { opacity: 0; transform: scale(0.95) translateY(10px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        .card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 28px 90px rgba(0, 0, 0, 0.45);
+        }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .card-emoji {
+            width: 52px; height: 52px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+        }
+
+        .card-emoji.pdf { background: linear-gradient(135deg, var(--ig-orange), var(--ig-pink)); }
+        .card-emoji.reel { background: linear-gradient(135deg, var(--ig-purple), var(--ig-blue)); }
+
+        .card-title { font-size: 1.4rem; font-weight: 700; }
+        .card-desc { color: rgba(255,255,255,0.4); font-size: 0.9rem; line-height: 1.6; margin-bottom: 2rem; }
+
+        /* Input */
+        .input-wrapper { position: relative; margin-bottom: 1.25rem; }
+
+        .input-wrapper .icon {
+            position: absolute; left: 1rem; top: 50%; transform: translateY(-50%);
+            font-size: 1.1rem; opacity: 0.35; transition: opacity 0.3s; pointer-events: none;
+        }
+
+        .url-input {
+            width: 100%;
+            padding: 1rem 1rem 1rem 2.8rem;
+            background: rgba(255,255,255,0.05);
+            border: 1.5px solid rgba(255,255,255,0.08);
+            border-radius: 14px;
+            color: #fff;
+            font-family: inherit;
+            font-size: 0.95rem;
+            outline: none;
+            transition: all 0.3s ease;
+        }
+
+        .url-input::placeholder { color: rgba(255,255,255,0.2); }
+
+        .url-input:focus {
+            border-color: var(--ig-pink);
+            background: rgba(255,255,255,0.07);
+            box-shadow: 0 0 0 3px rgba(225,48,108,0.15);
+        }
+
+        .url-input:focus ~ .icon { opacity: 0.8; }
+
+        /* Button */
+        .submit-btn {
+            width: 100%; padding: 1rem; border: none; border-radius: 14px;
+            font-family: inherit; font-size: 1rem; font-weight: 700; color: #fff;
+            cursor: pointer; position: relative; overflow: hidden;
+            transition: all 0.3s ease;
+            display: flex; align-items: center; justify-content: center; gap: 0.6rem;
+        }
+
+        .submit-btn.pdf-btn {
+            background: linear-gradient(135deg, var(--ig-orange), var(--ig-pink), var(--ig-purple));
+            background-size: 200% 200%; animation: btnGrad 3s ease infinite;
+        }
+
+        .submit-btn.reel-btn {
+            background: linear-gradient(135deg, var(--ig-pink), var(--ig-purple), var(--ig-blue));
+            background-size: 200% 200%; animation: btnGrad 3s ease infinite;
+        }
+
+        @keyframes btnGrad {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .submit-btn::before {
+            content: ''; position: absolute; inset: 0;
+            background: linear-gradient(rgba(255,255,255,0.15), transparent);
+            opacity: 0; transition: opacity 0.3s;
+        }
+
+        .submit-btn:hover::before { opacity: 1; }
+        .submit-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 30px rgba(225,48,108,0.35); }
+        .submit-btn:active { transform: translateY(0) scale(0.98); }
+        .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+        .submit-btn:disabled:hover::before { opacity: 0; }
+
+        .spinner {
+            width: 18px; height: 18px;
+            border: 2.5px solid rgba(255,255,255,0.3);
+            border-top-color: #fff; border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Status */
+        .status {
+            margin-top: 1.25rem; padding: 0.85rem 1.1rem; border-radius: 12px;
+            font-size: 0.85rem; font-weight: 500; display: none;
+            align-items: center; gap: 0.5rem; animation: statusIn 0.3s ease;
+        }
+
+        @keyframes statusIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .status.loading { display: flex; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); color: rgba(255,255,255,0.65); }
+        .status.success { display: flex; background: rgba(0,184,148,0.1); border: 1px solid rgba(0,184,148,0.2); color: #00b894; }
+        .status.error { display: flex; background: rgba(255,118,117,0.1); border: 1px solid rgba(255,118,117,0.2); color: #ff7675; }
+
+        /* Progress */
+        .progress-bar {
+            width: 100%; height: 3px; background: rgba(255,255,255,0.05);
+            border-radius: 3px; margin-top: 0.75rem; overflow: hidden; display: none;
+        }
+
+        .progress-bar.active { display: block; }
+
+        .progress-fill {
+            height: 100%; border-radius: 3px;
+            background: linear-gradient(90deg, var(--ig-orange), var(--ig-pink), var(--ig-purple));
+            background-size: 200% 100%; animation: shimmer 1.5s ease infinite;
+            width: 0%; transition: width 0.5s ease;
+        }
+
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+        /* Features */
+        .features {
+            display: flex; gap: 1.5rem; margin-top: 3rem;
+            max-width: 700px; width: 100%;
+            animation: fadeInUp 0.8s ease 0.6s both;
+        }
+
+        .feature {
+            flex: 1; text-align: center; padding: 1.5rem 1rem;
+            background: var(--glass-bg); border: 1px solid var(--glass-border);
+            border-radius: 16px; backdrop-filter: blur(16px);
+            transition: transform 0.3s ease;
+        }
+
+        .feature:hover { transform: translateY(-4px); }
+        .feature-icon { font-size: 1.8rem; margin-bottom: 0.75rem; }
+        .feature-title { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; }
+        .feature-desc { font-size: 0.75rem; color: rgba(255,255,255,0.3); line-height: 1.4; }
+
+        .footer { margin-top: 3rem; text-align: center; animation: fadeInUp 0.8s ease 0.8s both; }
+        .footer p { color: rgba(255,255,255,0.18); font-size: 0.8rem; }
+
+        @media (max-width: 600px) {
+            .logo-text { font-size: 1.8rem; }
+            .card { padding: 1.75rem; }
+            .features { flex-direction: column; gap: 1rem; }
+            .tab-btn { padding: 0.65rem 1.2rem; font-size: 0.85rem; }
+        }
+
+        .sr-only {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+            overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+        }
+
+        .tab-btn:focus-visible, .url-input:focus-visible, .submit-btn:focus-visible {
+            outline: 2px solid var(--ig-pink); outline-offset: 2px;
+        }
+    </style>
+</head>
+<body>
+    <!-- Animated background canvas -->
+    <canvas id="bgCanvas" aria-hidden="true"></canvas>
+    <div class="noise" aria-hidden="true"></div>
+
+    <div class="content">
+        <header class="header">
+            <div class="logo">
+                <div class="logo-icon">📸</div>
+                <span class="logo-text">InstaGrab</span>
+            </div>
+            <p class="tagline">Save Instagram content your way</p>
+        </header>
+
+        <nav class="tabs" role="tablist" aria-label="Feature selection">
+            <button class="tab-btn active" role="tab" aria-selected="true"
+                    aria-controls="panel-pdf" id="tab-pdf" data-tab="pdf">
+                <span class="tab-icon">📄</span> Post to PDF
+            </button>
+            <button class="tab-btn" role="tab" aria-selected="false"
+                    aria-controls="panel-reel" id="tab-reel" data-tab="reel">
+                <span class="tab-icon">🎬</span> Reel Download
+            </button>
+        </nav>
+
+        <div class="cards-wrapper">
+            <div class="card active" id="panel-pdf" role="tabpanel" aria-labelledby="tab-pdf">
+                <div class="card-header">
+                    <div class="card-emoji pdf">📄</div>
+                    <h2 class="card-title">Post → PDF</h2>
+                </div>
+                <p class="card-desc">
+                    Paste any Instagram post link — carousel, single image, or mixed content.
+                    Images become a PDF, and if there are videos too, you'll get a ZIP with everything.
+                </p>
+                <form id="pdfForm" autocomplete="off">
+                    <div class="input-wrapper">
+                        <input type="url" class="url-input" id="postUrl" name="post_url"
+                               placeholder="https://www.instagram.com/p/ABC123..."
+                               required aria-label="Instagram Post URL" />
+                        <span class="icon">🔗</span>
+                    </div>
+                    <button type="submit" class="submit-btn pdf-btn" id="pdfBtn">
+                        <span class="btn-text">Generate PDF</span>
+                    </button>
+                </form>
+                <div id="pdfProgress" class="progress-bar"><div class="progress-fill"></div></div>
+                <div id="pdfStatus" class="status" role="status" aria-live="polite"></div>
+            </div>
+
+            <div class="card" id="panel-reel" role="tabpanel" aria-labelledby="tab-reel">
+                <div class="card-header">
+                    <div class="card-emoji reel">🎬</div>
+                    <h2 class="card-title">Reel → MP4</h2>
+                </div>
+                <p class="card-desc">
+                    Paste an Instagram reel link and download the video straight to your device.
+                    Save your favorite reels for offline viewing.
+                </p>
+                <form id="reelForm" autocomplete="off">
+                    <div class="input-wrapper">
+                        <input type="url" class="url-input" id="reelUrl" name="reel_url"
+                               placeholder="https://www.instagram.com/reel/XYZ789..."
+                               required aria-label="Instagram Reel URL" />
+                        <span class="icon">🔗</span>
+                    </div>
+                    <button type="submit" class="submit-btn reel-btn" id="reelBtn">
+                        <span class="btn-text">Download Reel</span>
+                    </button>
+                </form>
+                <div id="reelProgress" class="progress-bar"><div class="progress-fill"></div></div>
+                <div id="reelStatus" class="status" role="status" aria-live="polite"></div>
+            </div>
+        </div>
+
+        <div class="features">
+            <div class="feature">
+                <div class="feature-icon">⚡</div>
+                <div class="feature-title">Fast Processing</div>
+                <div class="feature-desc">Downloads and converts in seconds</div>
+            </div>
+            <div class="feature">
+                <div class="feature-icon">📦</div>
+                <div class="feature-title">Mixed Content</div>
+                <div class="feature-desc">Handles images + videos in one post</div>
+            </div>
+            <div class="feature">
+                <div class="feature-icon">💬</div>
+                <div class="feature-title">Share Anywhere</div>
+                <div class="feature-desc">PDF ready for WhatsApp, email, etc.</div>
+            </div>
+        </div>
+
+        <footer class="footer">
+            <p>For personal use only. Respect content creators' rights.</p>
+        </footer>
+    </div>
+
+    <script>
+    // ═══════════════════════════════════════════════════════
+    //  THREADS-STYLE ANIMATED BACKGROUND
+    //  Flowing curves, glowing particles, aurora mesh
+    // ═══════════════════════════════════════════════════════
+    (() => {
+        const canvas = document.getElementById('bgCanvas');
+        const ctx = canvas.getContext('2d');
+        let W, H, mouse = { x: -1000, y: -1000 };
+        let time = 0;
+
+        function resize() {
+            W = canvas.width = window.innerWidth;
+            H = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        document.addEventListener('mousemove', e => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+
+        // ── Instagram palette ──
+        const COLORS = [
+            { r: 225, g: 48, b: 108 },   // pink
+            { r: 131, g: 58, b: 180 },   // purple
+            { r: 247, g: 119, b: 55 },   // orange
+            { r: 252, g: 175, b: 69 },   // yellow
+            { r: 64,  g: 93,  b: 230 },  // blue
+        ];
+
+        // ── Flowing thread curves (like Threads app) ──
+        const THREAD_COUNT = 8;
+        const threads = [];
+
+        for (let i = 0; i < THREAD_COUNT; i++) {
+            const color = COLORS[i % COLORS.length];
+            threads.push({
+                baseY: (H / (THREAD_COUNT + 1)) * (i + 1),
+                amplitude: 40 + Math.random() * 60,
+                frequency: 0.002 + Math.random() * 0.003,
+                speed: 0.3 + Math.random() * 0.5,
+                phase: Math.random() * Math.PI * 2,
+                width: 1 + Math.random() * 1.5,
+                color: color,
+                opacity: 0.12 + Math.random() * 0.12,
+            });
+        }
+
+        function drawThreads() {
+            for (const t of threads) {
+                ctx.beginPath();
+                ctx.strokeStyle = `rgba(${t.color.r}, ${t.color.g}, ${t.color.b}, ${t.opacity})`;
+                ctx.lineWidth = t.width;
+
+                for (let x = 0; x <= W; x += 3) {
+                    // Multiple sine waves layered for organic feel
+                    const y = t.baseY
+                        + Math.sin(x * t.frequency + time * t.speed + t.phase) * t.amplitude
+                        + Math.sin(x * t.frequency * 2.3 + time * t.speed * 0.7) * (t.amplitude * 0.3)
+                        + Math.sin(x * t.frequency * 0.5 + time * t.speed * 1.3) * (t.amplitude * 0.5);
+
+                    // Mouse repulsion
+                    const dx = x - mouse.x;
+                    const dy = y - mouse.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    const push = dist < 150 ? (150 - dist) * 0.3 : 0;
+                    const pushY = dist < 150 ? (dy / dist) * push : 0;
+
+                    if (x === 0) ctx.moveTo(x, y + pushY);
+                    else ctx.lineTo(x, y + pushY);
+                }
+                ctx.stroke();
+            }
+        }
+
+        // ── Glowing particles ──
+        const PARTICLE_COUNT = 60;
+        const particles = [];
+
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+            particles.push({
+                x: Math.random() * W,
+                y: Math.random() * H,
+                vx: (Math.random() - 0.5) * 0.4,
+                vy: (Math.random() - 0.5) * 0.4,
+                radius: 1 + Math.random() * 2.5,
+                color: color,
+                opacity: 0.2 + Math.random() * 0.4,
+                pulseSpeed: 1 + Math.random() * 2,
+                pulsePhase: Math.random() * Math.PI * 2,
+            });
+        }
+
+        function drawParticles() {
+            for (const p of particles) {
+                // Move
+                p.x += p.vx;
+                p.y += p.vy;
+
+                // Wrap around
+                if (p.x < -10) p.x = W + 10;
+                if (p.x > W + 10) p.x = -10;
+                if (p.y < -10) p.y = H + 10;
+                if (p.y > H + 10) p.y = -10;
+
+                // Mouse attraction (gentle)
+                const dx = mouse.x - p.x;
+                const dy = mouse.y - p.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < 200 && dist > 1) {
+                    p.vx += (dx / dist) * 0.02;
+                    p.vy += (dy / dist) * 0.02;
+                }
+
+                // Dampen velocity
+                p.vx *= 0.99;
+                p.vy *= 0.99;
+
+                // Pulsing glow
+                const pulse = 0.5 + 0.5 * Math.sin(time * p.pulseSpeed + p.pulsePhase);
+                const r = p.radius * (0.8 + pulse * 0.4);
+                const alpha = p.opacity * (0.6 + pulse * 0.4);
+
+                // Glow
+                const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 4);
+                grad.addColorStop(0, `rgba(${p.color.r}, ${p.color.g}, ${p.color.b}, ${alpha})`);
+                grad.addColorStop(1, `rgba(${p.color.r}, ${p.color.g}, ${p.color.b}, 0)`);
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, r * 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Core dot
+                ctx.fillStyle = `rgba(${p.color.r}, ${p.color.g}, ${p.color.b}, ${alpha * 1.5})`;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Draw connections between nearby particles
+            ctx.lineWidth = 0.5;
+            for (let i = 0; i < particles.length; i++) {
+                for (let j = i + 1; j < particles.length; j++) {
+                    const a = particles[i], b = particles[j];
+                    const dx = a.x - b.x, dy = a.y - b.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist < 120) {
+                        const alpha = (1 - dist / 120) * 0.08;
+                        ctx.strokeStyle = `rgba(${a.color.r}, ${a.color.g}, ${a.color.b}, ${alpha})`;
+                        ctx.beginPath();
+                        ctx.moveTo(a.x, a.y);
+                        ctx.lineTo(b.x, b.y);
+                        ctx.stroke();
+                    }
+                }
+            }
+        }
+
+        // ── Aurora waves at top and bottom ──
+        function drawAurora() {
+            // Top aurora
+            for (let i = 0; i < 3; i++) {
+                const color = COLORS[i];
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                for (let x = 0; x <= W; x += 4) {
+                    const y = 60 + Math.sin(x * 0.003 + time * 0.4 + i * 1.5) * 40
+                            + Math.sin(x * 0.007 + time * 0.2) * 20;
+                    ctx.lineTo(x, y);
+                }
+                ctx.lineTo(W, 0);
+                ctx.closePath();
+                const grad = ctx.createLinearGradient(0, 0, 0, 120);
+                grad.addColorStop(0, `rgba(${color.r}, ${color.g}, ${color.b}, 0.06)`);
+                grad.addColorStop(1, `rgba(${color.r}, ${color.g}, ${color.b}, 0)`);
+                ctx.fillStyle = grad;
+                ctx.fill();
+            }
+
+            // Bottom aurora
+            for (let i = 0; i < 3; i++) {
+                const color = COLORS[COLORS.length - 1 - i];
+                ctx.beginPath();
+                ctx.moveTo(0, H);
+                for (let x = 0; x <= W; x += 4) {
+                    const y = H - 60 - Math.sin(x * 0.004 + time * 0.35 + i * 2) * 35
+                            - Math.sin(x * 0.008 + time * 0.25) * 18;
+                    ctx.lineTo(x, y);
+                }
+                ctx.lineTo(W, H);
+                ctx.closePath();
+                const grad = ctx.createLinearGradient(0, H, 0, H - 120);
+                grad.addColorStop(0, `rgba(${color.r}, ${color.g}, ${color.b}, 0.06)`);
+                grad.addColorStop(1, `rgba(${color.r}, ${color.g}, ${color.b}, 0)`);
+                ctx.fillStyle = grad;
+                ctx.fill();
+            }
+        }
+
+        // ── Central glow that follows mouse ──
+        function drawMouseGlow() {
+            if (mouse.x < 0) return;
+            const grad = ctx.createRadialGradient(mouse.x, mouse.y, 0, mouse.x, mouse.y, 250);
+            grad.addColorStop(0, 'rgba(225, 48, 108, 0.06)');
+            grad.addColorStop(0.5, 'rgba(131, 58, 180, 0.03)');
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+        }
+
+        // ── Main loop ──
+        function animate() {
+            time += 0.016;
+
+            // Clean clear each frame — no trails, no blinking
+            ctx.clearRect(0, 0, W, H);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, W, H);
+
+            drawAurora();
+            drawThreads();
+            drawParticles();
+            drawMouseGlow();
+
+            requestAnimationFrame(animate);
+        }
+
+        // Start with a clean slate
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, W, H);
+        animate();
+
+        // Recalculate thread positions on resize
+        window.addEventListener('resize', () => {
+            for (let i = 0; i < threads.length; i++) {
+                threads[i].baseY = (H / (THREAD_COUNT + 1)) * (i + 1);
+            }
+            for (const p of particles) {
+                p.x = Math.random() * W;
+                p.y = Math.random() * H;
+            }
+        });
+    })();
+
+    // ═══════════════════════════════════════════════════════
+    //  APP LOGIC — Client-side download to avoid server timeouts
+    //  Server only extracts URLs (fast), browser does the heavy lifting
+    // ═══════════════════════════════════════════════════════
+
+    // Load jsPDF from CDN for client-side PDF generation
+    const jsPDFScript = document.createElement('script');
+    jsPDFScript.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js';
+    document.head.appendChild(jsPDFScript);
+
+    // Tab switching
+    const tabs = document.querySelectorAll('.tab-btn');
+    const panels = document.querySelectorAll('.card');
+
+    tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            const target = tab.dataset.tab;
+            tabs.forEach(t => { t.classList.remove('active'); t.setAttribute('aria-selected', 'false'); });
+            tab.classList.add('active');
+            tab.setAttribute('aria-selected', 'true');
+            panels.forEach(p => p.classList.remove('active'));
+            document.getElementById(`panel-${target}`).classList.add('active');
+        });
+    });
+
+    function setStatus(el, type, message, icon) {
+        el.className = `status ${type}`;
+        el.innerHTML = `<span class="status-icon">${icon}</span> ${message}`;
+        el.style.display = 'flex';
+    }
+
+    function showProgress(bar, active, percent) {
+        bar.classList.toggle('active', active);
+        const fill = bar.querySelector('.progress-fill');
+        if (active && percent !== undefined) {
+            fill.style.width = percent + '%';
+        } else if (active) {
+            fill.style.width = '0%';
+            let w = 0;
+            const interval = setInterval(() => {
+                w += Math.random() * 8;
+                if (w > 85) { clearInterval(interval); w = 85; }
+                fill.style.width = w + '%';
+            }, 400);
+            bar._interval = interval;
+        } else {
+            clearInterval(bar._interval);
+            fill.style.width = '100%';
+            setTimeout(() => { bar.classList.remove('active'); fill.style.width = '0%'; }, 600);
+        }
+    }
+
+    function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    // Fetch an image via our proxy and return as a data URL
+    async function fetchImageAsDataURL(imageUrl) {
+        const resp = await fetch('/proxy?url=' + encodeURIComponent(imageUrl));
+        const blob = await resp.blob();
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    // Build PDF from image data URLs using jsPDF
+    async function buildPDF(imageDataURLs) {
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const pageW = 210, pageH = 297, margin = 10;
+        const usableW = pageW - margin * 2;
+        const usableH = pageH - margin * 2;
+
+        for (let i = 0; i < imageDataURLs.length; i++) {
+            if (i > 0) pdf.addPage();
+
+            // Load image to get dimensions
+            const img = new Image();
+            img.src = imageDataURLs[i];
+            await new Promise(r => { img.onload = r; });
+
+            const ratio = img.width / img.height;
+            let w = usableW, h = usableW / ratio;
+            if (h > usableH) { h = usableH; w = usableH * ratio; }
+
+            const x = margin + (usableW - w) / 2;
+            const y = margin + (usableH - h) / 2;
+            pdf.addImage(imageDataURLs[i], 'JPEG', x, y, w, h);
+        }
+
+        return pdf.output('blob');
+    }
+
+    // PDF Form — server extracts URLs, browser downloads + builds PDF
+    document.getElementById('pdfForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('pdfBtn');
+        const status = document.getElementById('pdfStatus');
+        const progress = document.getElementById('pdfProgress');
+        const url = document.getElementById('postUrl').value.trim();
+        if (!url) return;
+
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Processing...';
+        status.style.display = 'none';
+        showProgress(progress, true);
+        setStatus(status, 'loading', 'Extracting media URLs...', '⏳');
+
+        try {
+            // Step 1: Get media URLs from server (fast, ~2-3s)
+            const formData = new FormData();
+            formData.append('post_url', url);
+            const resp = await fetch('/get-post-urls', { method: 'POST', body: formData });
+            if (!resp.ok) { const err = await resp.json(); throw new Error(err.error || 'Something went wrong'); }
+
+            const data = await resp.json();
+            const totalItems = data.images.length + data.videos.length;
+
+            // Step 2: Download images in browser via proxy
+            if (data.images.length > 0) {
+                setStatus(status, 'loading', `Downloading ${data.images.length} image(s)...`, '📥');
+            }
+
+            const imageDataURLs = [];
+            for (let i = 0; i < data.images.length; i++) {
+                const pct = Math.round(((i + 1) / totalItems) * 80);
+                showProgress(progress, true, pct);
+                imageDataURLs.push(await fetchImageAsDataURL(data.images[i]));
+            }
+
+            // Step 3: Build PDF in browser
+            if (imageDataURLs.length > 0) {
+                setStatus(status, 'loading', 'Creating PDF...', '📄');
+                showProgress(progress, true, 90);
+                const pdfBlob = await buildPDF(imageDataURLs);
+                downloadBlob(pdfBlob, `instagram_${data.shortcode}.pdf`);
+            }
+
+            // Step 4: Download videos directly via proxy
+            for (let i = 0; i < data.videos.length; i++) {
+                setStatus(status, 'loading', `Downloading video ${i + 1} of ${data.videos.length}...`, '🎬');
+                const vidResp = await fetch('/proxy?url=' + encodeURIComponent(data.videos[i]));
+                const vidBlob = await vidResp.blob();
+                downloadBlob(vidBlob, `instagram_${data.shortcode}_video_${i + 1}.mp4`);
+            }
+
+            showProgress(progress, false);
+            const parts = [];
+            if (data.images.length > 0) parts.push('PDF');
+            if (data.videos.length > 0) parts.push(`${data.videos.length} video(s)`);
+            setStatus(status, 'success', `Done! Downloaded ${parts.join(' + ')}`, '✅');
+
+        } catch (err) {
+            showProgress(progress, false);
+            setStatus(status, 'error', err.message, '❌');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span class="btn-text">Generate PDF</span>';
+        }
+    });
+
+    // Reel Form — server extracts direct URL, browser downloads
+    document.getElementById('reelForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('reelBtn');
+        const status = document.getElementById('reelStatus');
+        const progress = document.getElementById('reelProgress');
+        const url = document.getElementById('reelUrl').value.trim();
+        if (!url) return;
+
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Downloading...';
+        status.style.display = 'none';
+        showProgress(progress, true);
+        setStatus(status, 'loading', 'Extracting reel URL...', '⏳');
+
+        try {
+            // Step 1: Get direct URL from server (fast)
+            const formData = new FormData();
+            formData.append('reel_url', url);
+            const resp = await fetch('/get-reel-url', { method: 'POST', body: formData });
+            if (!resp.ok) { const err = await resp.json(); throw new Error(err.error || 'Something went wrong'); }
+
+            const data = await resp.json();
+
+            // Step 2: Download video in browser via proxy
+            setStatus(status, 'loading', 'Downloading video...', '📥');
+            showProgress(progress, true, 50);
+            const vidResp = await fetch('/proxy?url=' + encodeURIComponent(data.url));
+            const vidBlob = await vidResp.blob();
+
+            downloadBlob(vidBlob, `reel_${data.shortcode}.mp4`);
+            showProgress(progress, false);
+            setStatus(status, 'success', 'Reel downloaded!', '✅');
+
+        } catch (err) {
+            showProgress(progress, false);
+            setStatus(status, 'error', err.message, '❌');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span class="btn-text">Download Reel</span>';
+        }
+    });
+    </script>
+</body>
+</html>
