@@ -684,17 +684,8 @@
     })();
 
     // ═══════════════════════════════════════════════════════
-    //  APP LOGIC — Client-side download to avoid server timeouts
-    //  Server only extracts URLs (fast), browser does the heavy lifting
+    //  APP LOGIC — Server builds PDF, streams it back
     // ═══════════════════════════════════════════════════════
-
-    // Load jsPDF from CDN for client-side PDF generation
-    let jsPDFReady = new Promise((resolve) => {
-        const s = document.createElement('script');
-        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js';
-        s.onload = () => resolve();
-        document.head.appendChild(s);
-    });
 
     // Tab switching
     const tabs = document.querySelectorAll('.tab-btn');
@@ -747,84 +738,7 @@
         URL.revokeObjectURL(url);
     }
 
-    // Fetch an image via our proxy and return as a JPEG data URL
-    // Uses canvas to convert any format (HEIC, WebP, etc.) to JPEG
-    async function fetchImageAsDataURL(imageUrl) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 25000);
-        try {
-            const resp = await fetch('/proxy?url=' + encodeURIComponent(imageUrl), {
-                signal: controller.signal
-            });
-            clearTimeout(timeout);
-            if (!resp.ok) throw new Error('Failed to download image');
-            const blob = await resp.blob();
-
-            // Use canvas to convert to JPEG (handles HEIC, WebP, etc.)
-            const bitmap = await createImageBitmap(blob);
-            const canvas = document.createElement('canvas');
-            canvas.width = bitmap.width;
-            canvas.height = bitmap.height;
-            const ctx2d = canvas.getContext('2d');
-            ctx2d.drawImage(bitmap, 0, 0);
-            bitmap.close();
-
-            return new Promise((resolve, reject) => {
-                canvas.toBlob(b => {
-                    if (!b) { reject(new Error('Canvas conversion failed')); return; }
-                    const reader = new FileReader();
-                    reader.onloadend = () => resolve(reader.result);
-                    reader.onerror = reject;
-                    reader.readAsDataURL(b);
-                }, 'image/jpeg', 0.92);
-            });
-        } catch (e) {
-            clearTimeout(timeout);
-            console.warn('Image fetch failed:', e.message);
-            return null;
-        }
-    }
-
-    // Build PDF from image data URLs using jsPDF
-    async function buildPDF(imageDataURLs) {
-        await jsPDFReady;
-        const { jsPDF } = window.jspdf;
-        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-        const pageW = 210, pageH = 297, margin = 10;
-        const usableW = pageW - margin * 2;
-        const usableH = pageH - margin * 2;
-
-        let pagesAdded = 0;
-        for (let i = 0; i < imageDataURLs.length; i++) {
-            try {
-                if (pagesAdded > 0) pdf.addPage();
-
-                const img = new Image();
-                img.src = imageDataURLs[i];
-                await new Promise((resolve, reject) => {
-                    img.onload = resolve;
-                    img.onerror = reject;
-                    setTimeout(reject, 5000); // 5s timeout for image decode
-                });
-
-                const ratio = img.width / img.height;
-                let w = usableW, h = usableW / ratio;
-                if (h > usableH) { h = usableH; w = usableH * ratio; }
-
-                const x = margin + (usableW - w) / 2;
-                const y = margin + (usableH - h) / 2;
-                pdf.addImage(imageDataURLs[i], 'JPEG', x, y, w, h);
-                pagesAdded++;
-            } catch (e) {
-                console.warn(`Skipping image ${i}:`, e);
-            }
-        }
-
-        if (pagesAdded === 0) throw new Error('Could not process any images');
-        return pdf.output('blob');
-    }
-
-    // PDF Form — server extracts URLs, browser downloads + builds PDF
+    // PDF Form — server builds PDF and streams it back
     document.getElementById('pdfForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const btn = document.getElementById('pdfBtn');
@@ -837,57 +751,25 @@
         btn.innerHTML = '<span class="spinner"></span> Processing...';
         status.style.display = 'none';
         showProgress(progress, true);
-        setStatus(status, 'loading', 'Extracting media URLs...', '⏳');
+        setStatus(status, 'loading', 'Downloading images and creating PDF...', '⏳');
 
         try {
-            // Step 1: Get media URLs from server (fast, ~2-3s)
             const formData = new FormData();
             formData.append('post_url', url);
-            const resp = await fetch('/get-post-urls', { method: 'POST', body: formData });
-            if (!resp.ok) { const err = await resp.json(); throw new Error(err.error || 'Something went wrong'); }
+            const resp = await fetch('/create-pdf', { method: 'POST', body: formData });
 
-            const data = await resp.json();
-            const totalItems = data.images.length + data.videos.length;
-
-            // Step 2: Download ALL images in parallel via proxy
-            if (data.images.length > 0) {
-                setStatus(status, 'loading', `Downloading ${data.images.length} image(s)...`, '📥');
-                showProgress(progress, true, 30);
+            if (!resp.ok) {
+                const err = await resp.json();
+                throw new Error(err.error || 'Something went wrong');
             }
 
-            const imageDataURLs = (await Promise.all(
-                data.images.map(imgUrl => fetchImageAsDataURL(imgUrl))
-            )).filter(Boolean); // Remove any nulls from failed downloads
-            showProgress(progress, true, 70);
+            const blob = await resp.blob();
+            const contentDisp = resp.headers.get('Content-Disposition') || '';
+            const filename = contentDisp.match(/filename="?(.+?)"?$/)?.[1] || 'instagram_post.pdf';
 
-            // Step 3: Build PDF in browser
-            if (imageDataURLs.length > 0) {
-                setStatus(status, 'loading', `Creating PDF from ${imageDataURLs.length} image(s)...`, '📄');
-                showProgress(progress, true, 85);
-                const pdfBlob = await buildPDF(imageDataURLs);
-                downloadBlob(pdfBlob, `instagram_${data.shortcode}.pdf`);
-            }
-
-            // Step 4: Download videos in parallel via proxy
-            if (data.videos.length > 0) {
-                setStatus(status, 'loading', `Downloading ${data.videos.length} video(s)...`, '🎬');
-                showProgress(progress, true, 92);
-                const videoBlobs = await Promise.all(
-                    data.videos.map(vidUrl =>
-                        fetch('/proxy?url=' + encodeURIComponent(vidUrl)).then(r => r.blob())
-                    )
-                );
-                videoBlobs.forEach((blob, i) => {
-                    downloadBlob(blob, `instagram_${data.shortcode}_video_${i + 1}.mp4`);
-                });
-            }
-
+            downloadBlob(blob, filename);
             showProgress(progress, false);
-            const parts = [];
-            if (data.images.length > 0) parts.push('PDF');
-            if (data.videos.length > 0) parts.push(`${data.videos.length} video(s)`);
-            setStatus(status, 'success', `Done! Downloaded ${parts.join(' + ')}`, '✅');
-
+            setStatus(status, 'success', 'PDF downloaded!', '✅');
         } catch (err) {
             showProgress(progress, false);
             setStatus(status, 'error', err.message, '❌');
@@ -897,7 +779,7 @@
         }
     });
 
-    // Reel Form — server extracts direct URL, browser downloads
+    // Reel Form — server extracts direct URL, browser downloads via proxy
     document.getElementById('reelForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const btn = document.getElementById('reelBtn');
@@ -913,7 +795,6 @@
         setStatus(status, 'loading', 'Extracting reel URL...', '⏳');
 
         try {
-            // Step 1: Get direct URL from server (fast)
             const formData = new FormData();
             formData.append('reel_url', url);
             const resp = await fetch('/get-reel-url', { method: 'POST', body: formData });
@@ -921,7 +802,6 @@
 
             const data = await resp.json();
 
-            // Step 2: Download video in browser via proxy
             setStatus(status, 'loading', 'Downloading video...', '📥');
             showProgress(progress, true, 50);
             const vidResp = await fetch('/proxy?url=' + encodeURIComponent(data.url));
@@ -930,7 +810,6 @@
             downloadBlob(vidBlob, `reel_${data.shortcode}.mp4`);
             showProgress(progress, false);
             setStatus(status, 'success', 'Reel downloaded!', '✅');
-
         } catch (err) {
             showProgress(progress, false);
             setStatus(status, 'error', err.message, '❌');
