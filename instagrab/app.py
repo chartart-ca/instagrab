@@ -107,25 +107,27 @@ def proxy_media():
 
 @app.route("/fetch-embed")
 def fetch_embed():
-    """Proxy the Instagram embed page so the browser can parse it.
-    
-    This runs through Vercel but if Instagram blocks it, the browser
-    JS has a fallback to fetch directly via CORS proxy.
-    """
+    """Proxy the Instagram embed page so the browser can parse it."""
     shortcode = request.args.get("code", "")
     if not shortcode:
         return "Missing code param", 400
 
-    try:
-        embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
-        resp = req.get(embed_url, headers=HEADERS, timeout=10)
-        return Response(
-            resp.content,
-            content_type="text/html; charset=utf-8",
-            headers={"Access-Control-Allow-Origin": "*"},
-        )
-    except Exception:
-        return "Failed to fetch embed", 502
+    # Try both /p/ and /reel/ paths
+    for path in ["p", "reel"]:
+        try:
+            embed_url = f"https://www.instagram.com/{path}/{shortcode}/embed/captioned/"
+            resp = req.get(embed_url, headers=HEADERS, timeout=10)
+            html = resp.text
+            if "display_url" in html or "video_url" in html or "scontent" in html:
+                return Response(
+                    resp.content,
+                    content_type="text/html; charset=utf-8",
+                    headers={"Access-Control-Allow-Origin": "*"},
+                )
+        except Exception:
+            continue
+
+    return "Failed to fetch embed", 502
 
 
 if __name__ == "__main__":

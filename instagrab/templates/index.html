@@ -1051,8 +1051,12 @@
 
     // Fetch embed page HTML — tries multiple CORS proxies with retry
     async function fetchEmbedHTML(shortcode) {
-        const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
-        const embedUrl2 = `https://www.instagram.com/p/${shortcode}/embed/`;
+        const embedUrls = [
+            `https://www.instagram.com/p/${shortcode}/embed/captioned/`,
+            `https://www.instagram.com/reel/${shortcode}/embed/captioned/`,
+            `https://www.instagram.com/p/${shortcode}/embed/`,
+            `https://www.instagram.com/reel/${shortcode}/embed/`,
+        ];
 
         const proxies = [
             (url) => '/fetch-embed?code=' + shortcode,
@@ -1062,16 +1066,15 @@
             (url) => 'https://thingproxy.freeboard.io/fetch/' + url,
         ];
 
-        // Try each proxy with both embed URL variants
-        for (const urls of [embedUrl, embedUrl2]) {
+        for (const embedUrl of embedUrls) {
             for (const makeUrl of proxies) {
                 try {
-                    const resp = await fetch(makeUrl(urls), {
+                    const resp = await fetch(makeUrl(embedUrl), {
                         signal: AbortSignal.timeout(10000),
                     });
                     if (!resp.ok) continue;
                     const html = await resp.text();
-                    if (html.includes('display_url') || html.includes('EmbeddedMediaImage') || html.includes('scontent')) {
+                    if (html.includes('display_url') || html.includes('video_url') || html.includes('EmbeddedMediaImage') || html.includes('scontent')) {
                         return html;
                     }
                 } catch (e) {
@@ -1080,9 +1083,8 @@
             }
         }
 
-        // Last resort: try fetching without proxy (works if user has no CORS issues)
         try {
-            const resp = await fetch(embedUrl, {
+            const resp = await fetch(embedUrls[0], {
                 mode: 'cors',
                 signal: AbortSignal.timeout(8000),
             });
