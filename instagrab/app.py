@@ -105,6 +105,87 @@ def proxy_media():
         return "Failed to fetch media", 502
 
 
+@app.route("/get-dp")
+def get_dp():
+    """Get HD profile picture URL for an Instagram username."""
+    username = request.args.get("username", "").strip().lstrip("@")
+    if not username:
+        return jsonify({"error": "Missing username"}), 400
+
+    # Method 1: Use SnapInsta's profile endpoint
+    try:
+        page_resp = req.get("https://snapinst.app/", timeout=8)
+        token_match = re.search(r'name="token" value="(.*?)"', page_resp.text)
+        if token_match:
+            token = token_match.group(1)
+            post_resp = req.post(
+                "https://snapinst.app/action2.php",
+                data={"url": f"https://www.instagram.com/{username}/", "token": token},
+                headers={"Referer": "https://snapinst.app/"},
+                timeout=10,
+            )
+            # Look for profile pic URL in response
+            js_code = post_resp.text
+            # Try to find HD profile pic URL
+            hd_match = re.search(r'(https?://[^"\\]+(?:150x150|320x320|640x640)[^"\\]*)', js_code)
+            if hd_match:
+                hd_url = hd_match.group(1).replace("\\/", "/").replace("\\u0026", "&")
+                # Convert to full size by removing size constraint
+                hd_url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', hd_url)
+                return jsonify({"hd_url": hd_url, "username": username})
+    except Exception:
+        pass
+
+    # Method 2: Scrape from the user's page embed or profile page
+    try:
+        profile_url = f"https://www.instagram.com/{username}/"
+        resp = req.get(profile_url, headers=HEADERS, timeout=10)
+        html = resp.text
+
+        # Look for profile_pic_url_hd in the page
+        hd_patterns = [
+            r'"profile_pic_url_hd"\s*:\s*"(https?://[^"]+)"',
+            r'\\"profile_pic_url_hd\\":\\"(.*?)\\"',
+            r'"profile_pic_url"\s*:\s*"(https?://[^"]+)"',
+            r'\\"profile_pic_url\\":\\"(.*?)\\"',
+        ]
+        for pattern in hd_patterns:
+            match = re.search(pattern, html)
+            if match:
+                url = match.group(1).replace("\\/", "/").replace("\\u0026", "&").replace("\\\\/", "/")
+                return jsonify({"hd_url": url, "username": username})
+
+        # Look for og:image (usually has the profile pic)
+        og_match = re.search(r'property="og:image"\s+content="(https?://[^"]+)"', html)
+        if og_match:
+            return jsonify({"hd_url": og_match.group(1), "username": username})
+
+        # Look for any scontent profile pic URL
+        pic_match = re.search(r'(https://scontent[^"\\]+/v/t51\.2885-19/[^"\\]+)', html)
+        if pic_match:
+            url = pic_match.group(1).replace("\\u0026", "&")
+            # Try to get HD version
+            url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', url)
+            return jsonify({"hd_url": url, "username": username})
+    except Exception:
+        pass
+
+    # Method 3: Try the embed page for the user
+    try:
+        embed_url = f"https://www.instagram.com/{username}/embed/"
+        resp = req.get(embed_url, headers=HEADERS, timeout=10)
+        html = resp.text
+        pic_match = re.search(r'(https://scontent[^"\\]+/v/t51\.2885-19/[^"\\]+)', html)
+        if pic_match:
+            url = pic_match.group(1).replace("\\u0026", "&").replace("\\\\/", "/").replace("\\/", "/")
+            url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', url)
+            return jsonify({"hd_url": url, "username": username})
+    except Exception:
+        pass
+
+    return jsonify({"error": "Could not find profile picture"}), 404
+
+
 @app.route("/snapinsta", methods=["POST"])
 def snapinsta_proxy():
     """Use SnapInsta's backend to extract Instagram media URLs."""

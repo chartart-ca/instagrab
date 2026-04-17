@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>InstaGrab — Free Instagram Post to PDF Converter & Reel Downloader</title>
-    <meta name="description" content="Convert Instagram carousel posts to PDF and download reels as MP4 for free. No login required. Save Instagram photos and videos instantly — share on WhatsApp, email, and more.">
-    <meta name="keywords" content="instagram downloader, instagram to pdf, download instagram reel, instagram carousel download, save instagram post, instagram video download, free instagram downloader">
+    <title>InstaGrab — Free Instagram Post to PDF Converter, Reel & Profile Pic Downloader</title>
+    <meta name="description" content="Convert Instagram carousel posts to PDF, download reels as MP4, and save profile pictures in HD for free. No login required. Share on WhatsApp, email, and more.">
+    <meta name="keywords" content="instagram downloader, instagram to pdf, download instagram reel, instagram carousel download, save instagram post, instagram video download, free instagram downloader, instagram profile picture download, instagram dp download">
     <meta name="author" content="InstaGrab">
     <meta name="robots" content="index, follow">
     <meta name="google-site-verification" content="d_5YoZAu5cnLgDzWugfbbgKdsIGGLlcUentpNz8v2ws" />
@@ -73,7 +73,15 @@
                 "name": "Do I need to log in to Instagram?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "No. InstaGrab works with public posts and reels without requiring any login or Instagram account."
+                    "text": "No. InstaGrab works with public posts, reels, and profiles without requiring any login or Instagram account."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "How do I download an Instagram profile picture in HD?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Go to the Profile Pic tab, enter the username, and click Download. InstaGrab fetches the full-size HD profile picture."
                 }
             }
         ]
@@ -545,6 +553,10 @@
                     aria-controls="panel-reel" id="tab-reel" data-tab="reel">
                 <span class="tab-icon">🎬</span> Reel Download
             </button>
+            <button class="tab-btn" role="tab" aria-selected="false"
+                    aria-controls="panel-dp" id="tab-dp" data-tab="dp">
+                <span class="tab-icon">👤</span> Profile Pic
+            </button>
         </nav>
 
         <div class="cards-wrapper">
@@ -617,6 +629,40 @@
                 </div>
                 <div id="reelStatus" class="status" role="status" aria-live="polite"></div>
             </div>
+
+            <!-- DP Card -->
+            <div class="card" id="panel-dp" role="tabpanel" aria-labelledby="tab-dp">
+                <div class="card-header">
+                    <div class="card-emoji" style="background: linear-gradient(135deg, var(--ig-yellow), var(--ig-orange));">👤</div>
+                    <h2 class="card-title">Profile Picture</h2>
+                </div>
+                <p class="card-desc">
+                    Enter any public Instagram username and download their profile picture in full HD quality.
+                </p>
+                <form id="dpForm" autocomplete="off">
+                    <div class="input-wrapper">
+                        <input type="text" class="url-input" id="dpUsername" name="username"
+                               placeholder="username (without @)"
+                               required aria-label="Instagram Username" />
+                        <span class="icon">@</span>
+                    </div>
+                    <button type="submit" class="submit-btn" style="background: linear-gradient(135deg, var(--ig-yellow), var(--ig-orange), var(--ig-pink)); background-size: 200% 200%; animation: btnGrad 3s ease infinite;" id="dpBtn">
+                        <span class="btn-text">Download Profile Pic</span>
+                    </button>
+                </form>
+                <div id="dpProgress" class="progress-bar"><div class="progress-fill"></div></div>
+                <div id="dpSkeleton" class="skeleton-wrapper">
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-line"></div>
+                    <div class="skeleton-preview">
+                        <div class="skeleton-thumb" style="width:80px;height:80px;border-radius:50%;"></div>
+                    </div>
+                </div>
+                <div id="dpPreview" style="display:none; margin-top:1.25rem; text-align:center;">
+                    <img id="dpImage" style="width:150px;height:150px;border-radius:50%;border:3px solid rgba(255,255,255,0.15);object-fit:cover;" alt="Profile picture" />
+                </div>
+                <div id="dpStatus" class="status" role="status" aria-live="polite"></div>
+            </div>
         </div>
 
         <footer class="footer">
@@ -643,6 +689,9 @@
 
             <h3>Is InstaGrab free?</h3>
             <p>Yes, completely free with no limits for personal use.</p>
+
+            <h3>How do I download an Instagram profile picture in full size?</h3>
+            <p>Switch to the Profile Pic tab, type the username (without @), and click Download. InstaGrab fetches the HD version of their profile picture.</p>
         </section>
     </div>
 
@@ -1402,6 +1451,74 @@
         } finally {
             btn.disabled = false;
             btn.innerHTML = '<span class="btn-text">Download Reel</span>';
+        }
+    });
+
+    // DP Form — download profile picture
+    document.getElementById('dpForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('dpBtn');
+        const status = document.getElementById('dpStatus');
+        const progress = document.getElementById('dpProgress');
+        const preview = document.getElementById('dpPreview');
+        const dpImage = document.getElementById('dpImage');
+        let username = document.getElementById('dpUsername').value.trim();
+        if (!username) return;
+
+        // Clean up username — remove @ or full URL
+        username = username.replace(/^@/, '').replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/\/.*$/, '').trim();
+
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Fetching...';
+        status.style.display = 'none';
+        preview.style.display = 'none';
+        showProgress(progress, true);
+        showSkeleton('dpSkeleton', true);
+        setStatus(status, 'loading', 'Looking up profile...', '⏳');
+
+        try {
+            let hdUrl = null;
+
+            // Try server endpoint
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                if (attempt > 1) setStatus(status, 'loading', `Retrying... (attempt ${attempt}/3)`, '⏳');
+                try {
+                    const resp = await fetch('/get-dp?username=' + encodeURIComponent(username), {
+                        signal: AbortSignal.timeout(12000),
+                    });
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        if (data.hd_url) { hdUrl = data.hd_url; break; }
+                    }
+                } catch (e) {}
+                if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+            }
+
+            showSkeleton('dpSkeleton', false);
+
+            if (!hdUrl) throw new Error('Could not fetch profile picture. The account may be private.');
+
+            // Show preview
+            dpImage.src = '/proxy?url=' + encodeURIComponent(hdUrl);
+            preview.style.display = 'block';
+
+            showProgress(progress, true, 70);
+            setStatus(status, 'loading', 'Downloading HD profile picture...', '📥');
+
+            // Download
+            const imgResp = await fetch('/proxy?url=' + encodeURIComponent(hdUrl));
+            const imgBlob = await imgResp.blob();
+            downloadBlob(imgBlob, `${username}_profile_pic.jpg`);
+
+            showProgress(progress, false);
+            setStatus(status, 'success', 'Profile picture downloaded in HD!', '✅');
+        } catch (err) {
+            showProgress(progress, false);
+            showSkeleton('dpSkeleton', false);
+            setStatus(status, 'error', err.message, '❌');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span class="btn-text">Download Profile Pic</span>';
         }
     });
     </script>
