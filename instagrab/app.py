@@ -229,14 +229,24 @@ def debug_embed():
     resp = req.get(embed_url, headers=HEADERS, timeout=10)
     html = resp.text
     media = scrape_embed_page(shortcode)
+    
+    # Search for any scontent URLs anywhere in the page
+    import re as r
+    scontent_all = r.findall(r'scontent[^"\\,\s]{10,80}', html)
+    
     return jsonify({
         "status": resp.status_code,
         "html_len": len(html),
         "has_display_url": "display_url" in html,
+        "has_gql_data": "gql_data" in html,
         "has_login": "login" in html.lower()[:3000],
+        "has_EmbeddedMedia": "EmbeddedMedia" in html,
+        "has_img_src": 'img' in html[:50000],
+        "scontent_count": html.count("scontent"),
+        "scontent_samples": scontent_all[:5],
         "images": len(media["images"]),
         "videos": len(media["videos"]),
-        "sample": media["images"][:1],
+        "first_5000": html[:5000],
     })
 
 
