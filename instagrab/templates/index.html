@@ -783,29 +783,49 @@
         return { images, videos };
     }
 
-    // Fetch embed page HTML — tries our server proxy first, then public CORS proxies
+    // Fetch embed page HTML — tries multiple CORS proxies with retry
     async function fetchEmbedHTML(shortcode) {
-        const corsProxies = [
-            (url) => '/fetch-embed?code=' + shortcode, // Our server
+        const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
+        const embedUrl2 = `https://www.instagram.com/p/${shortcode}/embed/`;
+
+        const proxies = [
+            (url) => '/fetch-embed?code=' + shortcode,
             (url) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(url),
             (url) => 'https://corsproxy.io/?' + encodeURIComponent(url),
+            (url) => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(url),
+            (url) => 'https://thingproxy.freeboard.io/fetch/' + url,
         ];
 
-        const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
-
-        for (const makeUrl of corsProxies) {
-            try {
-                const resp = await fetch(makeUrl(embedUrl), { signal: AbortSignal.timeout(12000) });
-                if (!resp.ok) continue;
-                const html = await resp.text();
-                // Check if we got actual content (not just a JS shell)
-                if (html.includes('display_url') || html.includes('EmbeddedMediaImage') || html.includes('scontent')) {
-                    return html;
+        // Try each proxy with both embed URL variants
+        for (const urls of [embedUrl, embedUrl2]) {
+            for (const makeUrl of proxies) {
+                try {
+                    const resp = await fetch(makeUrl(urls), {
+                        signal: AbortSignal.timeout(10000),
+                    });
+                    if (!resp.ok) continue;
+                    const html = await resp.text();
+                    if (html.includes('display_url') || html.includes('EmbeddedMediaImage') || html.includes('scontent')) {
+                        return html;
+                    }
+                } catch (e) {
+                    continue;
                 }
-            } catch (e) {
-                continue;
             }
         }
+
+        // Last resort: try fetching without proxy (works if user has no CORS issues)
+        try {
+            const resp = await fetch(embedUrl, {
+                mode: 'cors',
+                signal: AbortSignal.timeout(8000),
+            });
+            if (resp.ok) {
+                const html = await resp.text();
+                if (html.includes('display_url') || html.includes('scontent')) return html;
+            }
+        } catch (e) {}
+
         return null;
     }
 
@@ -831,9 +851,15 @@
         setStatus(status, 'loading', 'Fetching post data...', '⏳');
 
         try {
-            // Step 1: Browser fetches embed page (via CORS proxy)
-            const html = await fetchEmbedHTML(shortcode);
-            if (!html) throw new Error('Could not fetch post. Try again in a moment.');
+            // Step 1: Browser fetches embed page (via CORS proxy) — auto-retry up to 3 times
+            let html = null;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                setStatus(status, 'loading', attempt > 1 ? `Retrying... (attempt ${attempt}/3)` : 'Fetching post data...', '⏳');
+                html = await fetchEmbedHTML(shortcode);
+                if (html) break;
+                if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+            }
+            if (!html) throw new Error('Could not fetch post. Please try again.');
 
             // Step 2: Parse media URLs from HTML
             const media = parseEmbedHTML(html);
@@ -908,8 +934,14 @@
         setStatus(status, 'loading', 'Fetching reel data...', '⏳');
 
         try {
-            const html = await fetchEmbedHTML(shortcode);
-            if (!html) throw new Error('Could not fetch reel. Try again in a moment.');
+            let html = null;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                setStatus(status, 'loading', attempt > 1 ? `Retrying... (attempt ${attempt}/3)` : 'Fetching reel data...', '⏳');
+                html = await fetchEmbedHTML(shortcode);
+                if (html) break;
+                if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+            }
+            if (!html) throw new Error('Could not fetch reel. Please try again.');
 
             const media = parseEmbedHTML(html);
             const videoUrl = media.videos[0] || media.images[0];
