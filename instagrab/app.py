@@ -112,54 +112,80 @@ def get_dp():
     if not username:
         return jsonify({"error": "Missing username"}), 400
 
-    # Use SnapInsta to fetch profile data
+    # Method 1: Fetch a recent post by the user via SnapInsta, extract profile pic from it
     try:
+        # First get the user's page to find any post shortcode
         page_resp = req.get("https://snapinst.app/", timeout=8)
         token_match = re.search(r'name="token" value="(.*?)"', page_resp.text)
-        if not token_match:
-            return jsonify({"error": "Service temporarily unavailable"}), 502
-        token = token_match.group(1)
+        if token_match:
+            token = token_match.group(1)
+            # Send profile URL to SnapInsta
+            post_resp = req.post(
+                "https://snapinst.app/action2.php",
+                data={"url": f"https://www.instagram.com/{username}/", "token": token},
+                headers={"Referer": "https://snapinst.app/"},
+                timeout=10,
+            )
+            raw = post_resp.text
 
-        post_resp = req.post(
-            "https://snapinst.app/action2.php",
-            data={"url": f"https://www.instagram.com/{username}/", "token": token},
-            headers={"Referer": "https://snapinst.app/"},
-            timeout=10,
+            # Try deobfuscate
+            var_match = re.search(r'\("(\w+)",\d+,"(\w+)",(\d+),(\d+),\d+\)', raw)
+            if var_match:
+                h, n, t, e = var_match.group(1), var_match.group(2), int(var_match.group(3)), int(var_match.group(4))
+                html_source = _snapinsta_deobfuscate(h, n, t, e)
+
+                # Find any profile pic URL (t51.2885-19 is the profile pic path)
+                pics = re.findall(r'(https?://[^\s"<>\\]+t51\.2885-19[^\s"<>\\]+)', html_source)
+                if pics:
+                    hd_url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', pics[0])
+                    return jsonify({"hd_url": hd_url, "username": username})
+
+                # Any scontent image
+                pics2 = re.findall(r'(https?://scontent[^\s"<>\\]+\.(?:jpg|jpeg|png|webp))', html_source)
+                if pics2:
+                    return jsonify({"hd_url": pics2[0], "username": username})
+
+            # Check raw response for profile pic URLs (before deobfuscation)
+            raw_clean = raw.replace("\\/", "/").replace("\\u0026", "&")
+            pics3 = re.findall(r'(https://scontent[^\s"\\<>]+t51\.2885-19[^\s"\\<>]+)', raw_clean)
+            if pics3:
+                hd_url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', pics3[0])
+                return jsonify({"hd_url": hd_url, "username": username})
+    except Exception:
+        pass
+
+    # Method 2: Use Instagram's web profile info endpoint
+    try:
+        api_url = f"https://www.instagram.com/api/v1/users/web_profile_info/?username={username}"
+        resp = req.get(api_url, headers={
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15",
+            "X-IG-App-ID": "936619743392459",
+            "X-Requested-With": "XMLHttpRequest",
+        }, timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            user = data.get("data", {}).get("user", {})
+            hd_url = user.get("profile_pic_url_hd") or user.get("profile_pic_url")
+            if hd_url:
+                return jsonify({"hd_url": hd_url, "username": username})
+    except Exception:
+        pass
+
+    # Method 3: Try i.instagram.com API (mobile endpoint)
+    try:
+        # First need user ID — try searching
+        search_resp = req.get(
+            f"https://www.instagram.com/web/search/topsearch/?query={username}",
+            headers=HEADERS, timeout=8
         )
-        js_code = post_resp.text
-
-        # Try to deobfuscate the response
-        var_match = re.search(r'\("(\w+)",\d+,"(\w+)",(\d+),(\d+),\d+\)', js_code)
-        if var_match:
-            h, n, t, e = var_match.group(1), var_match.group(2), int(var_match.group(3)), int(var_match.group(4))
-            html_source = _snapinsta_deobfuscate(h, n, t, e)
-
-            # Look for profile pic in the decoded HTML
-            pic_patterns = [
-                r'src="(https://[^"]*scontent[^"]*\.(?:jpg|jpeg|png|webp)[^"]*)"',
-                r'(https://scontent[^"\\<>\s]+)',
-                r'src="(https://[^"]+cdninstagram[^"]+)"',
-            ]
-            for pattern in pic_patterns:
-                matches = re.findall(pattern, html_source)
-                for url in matches:
-                    # Skip tiny icons and non-profile images
-                    if "s150x150" in url or "s320x320" in url or "s640x640" in url or "2885-19" in url:
-                        # This is a profile pic — upgrade to HD
-                        hd_url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', url)
+        if search_resp.status_code == 200:
+            results = search_resp.json()
+            for u in results.get("users", []):
+                if u.get("user", {}).get("username", "").lower() == username.lower():
+                    pic_url = u["user"].get("profile_pic_url", "")
+                    if pic_url:
+                        hd_url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', pic_url)
                         return jsonify({"hd_url": hd_url, "username": username})
-
-            # If no sized URL found, try any scontent URL from the response
-            any_pic = re.findall(r'(https://scontent[^\s"\\<>]+)', html_source)
-            if any_pic:
-                return jsonify({"hd_url": any_pic[0], "username": username})
-
-        # Fallback: look for profile pic URL directly in the raw JS response
-        raw_pic = re.findall(r'(https://scontent[^"\\<>\s]+2885-19[^"\\<>\s]+)', js_code.replace("\\/", "/"))
-        if raw_pic:
-            hd_url = re.sub(r'/s\d+x\d+/', '/s1080x1080/', raw_pic[0])
-            return jsonify({"hd_url": hd_url, "username": username})
-
     except Exception:
         pass
 
